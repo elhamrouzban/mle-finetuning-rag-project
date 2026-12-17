@@ -168,7 +168,7 @@ flowchart LR
     L --> C["chunk<br/>ingestion.py"]
     C --> E["embed<br/>embeddings.py"]
     E --> I["index<br/>indexing.py"]
-    I --> K["check<br/>retrieval.py"]
+    I --> K["check<br/>retrieval_eval.py"]
 ```
 
 | Stage | What it does | Output |
@@ -178,7 +178,7 @@ flowchart LR
 | `chunk` | One paragraph per chunk; long paragraphs are split with overlap, measured with the embedding tokenizer. | `artifacts/pipeline/chunk/chunks.jsonl` |
 | `embed` | Embeds every chunk with the pinned Sentence Transformers model. | `artifacts/pipeline/embed/` |
 | `index` | Writes the vectors and chunk metadata to Qdrant (local mode). | `storage/qdrant` |
-| `check` | Runs the evaluation questions against the index and warns if retrieval got worse. | `artifacts/pipeline/check/report.json` |
+| `check` | Retrieval evaluation on the labeled cases (see [Retrieval Evaluation](#retrieval-evaluation)); warns if a metric got worse. | `artifacts/pipeline/check/report.json` |
 
 ### Which Pipeline Runs When
 
@@ -211,7 +211,7 @@ Single steps, for inspecting results:
 uv run python -m src.validate_data [--strict]   # data checks only
 uv run python -m src.ingestion [--json]         # show the chunks and their metadata
 uv run python -m src.retrieval "How do I get a refund?"
-uv run python -m src.retrieval --cases [--top-k 5]
+uv run python -m src.retrieval_eval [--json]   # retrieval metrics per case
 uv run pytest                                   # all tests
 ```
 
@@ -228,8 +228,37 @@ validator, the pipeline, and the tests on every push and pull request.
 | [`src/embeddings.py`](src/embeddings.py) | Embedding model, text formats, and tokenizer. |
 | [`src/indexing.py`](src/indexing.py) | Builds the Qdrant collection. |
 | [`src/retrieval.py`](src/retrieval.py) | Searches the index; refuses an index built with a different embedding setup. |
+| [`src/retrieval_eval.py`](src/retrieval_eval.py) | Retrieval metrics and the abstention threshold sweep. |
 | [`src/pipeline.py`](src/pipeline.py) | Runs the stages and tracks what changed. |
 | [`project-workflow.md`](project-workflow.md) | Step-by-step log of the project. |
+
+## Retrieval Evaluation
+
+`uv run python -m src.retrieval_eval` scores the evidence before any answer is
+generated. A chunk is relevant when its source is one of the case's
+`expected_sources`.
+
+| Metric | Meaning |
+|---|---|
+| hit@k | A relevant chunk is in the top k. |
+| recall@k | Share of the expected sources found in the top k. |
+| precision@k | Share of the top k chunks that are relevant. |
+| MRR | 1 / rank of the first relevant chunk. |
+| terms@k | Share of the case's `required_terms` found in the top k chunk texts. |
+| decision accuracy | Answer when top-1 score ≥ `MIN_SCORE`, otherwise abstain. |
+
+Current results (10 supported, 4 unsupported cases):
+
+| | @1 | @3 | @5 |
+|---|---|---|---|
+| hit | 1.00 | 1.00 | 1.00 |
+| recall | 1.00 | 1.00 | 1.00 |
+| precision | 1.00 | 0.67 | 0.50 |
+| terms | 1.00 | 1.00 | 1.00 |
+
+- MRR is 1.00. Precision drops at k=3 and k=5 because each source has only two or three chunks.
+- Decision accuracy at `MIN_SCORE=0.30` is 12/14. The two off-topic questions abstain (top-1 scores 0.13 and 0.21).
+- The two in-domain unsupported questions are answered: bank chargeback (0.65) and shipping compensation (0.55). They score higher than the weakest supported case (0.52), so no threshold separates them; 12/14 is the best any threshold reaches. The answer step must catch them.
 
 ## Required Deliverables
 

@@ -16,7 +16,6 @@ from src.retrieval import (
     PolicyRetriever,
     RetrievedChunk,
     merge_split_parts,
-    run_cases,
 )
 
 CASES = json.loads((DATA_DIR / "evaluation" / "cases.json").read_text(encoding="utf-8"))
@@ -140,8 +139,3 @@ def test_merge_split_parts_removes_overlap():
     second = _part(2, 3, "B two. C three.", len("B two. "), 0.7)
     assert merge_split_parts([second, first]) == [("long", "A one. B two. C three.")]
 
-
-def test_run_cases_summary(retriever):
-    summary = run_cases(retriever)
-    assert summary["total_cases"] == len(CASES)
-    assert summary["expected_source_found"] == summary["supported_cases"] == len(SUPPORTED)

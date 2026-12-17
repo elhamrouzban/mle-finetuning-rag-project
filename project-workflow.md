@@ -101,22 +101,12 @@ Branch: `auto-merge`
 
 **Tools:** GitHub Actions, GitHub auto-merge, GitHub CLI (`gh`, preinstalled on runners)
 
-## Step 10 – Embedding and Indexing (`src/retrieval.py`)
+## Step 10 – Embedding and Indexing (`src/embeddings.py`, `src/indexing.py`)
 
-Branch: `embedding-indexing`
+Branch: `embedding-indexing` (files split in Step 11)
 
-- **Settings (`src/config.py`):** `TOP_K=3`, `MIN_SCORE=0.30`, `VECTOR_STORAGE_PATH` (empty = in memory).
 - **Embedding:** pinned `all-MiniLM-L6-v2` (384 dimensions). Chunks are embedded as `title: text`, questions as plain text, and vectors are normalized.
-- **Index:** Qdrant local mode with cosine distance. The collection is rebuilt on every run from the current knowledge base. Point IDs are UUIDs derived from `chunk_id`, and every chunk field is stored as payload.
-- **Search:** returns the top-k chunks. Only hits with score ≥ `MIN_SCORE` count as evidence; if none is left, the system abstains. Retrieved parts of a split paragraph are merged without repeating the overlap.
-- **Threshold evidence** (`uv run python -m src.retrieval --cases`):
-  - Supported cases: top-1 source correct 10/10; lowest top-1 score 0.516.
-  - Off-topic questions (cafeteria, bicycle): 0.131 / 0.209, so they abstain.
-  - In-domain unsupported questions (bank chargeback, shipping compensation): 0.653 / 0.545. These are higher than a supported case, so no threshold can separate them. Decision accuracy: 12/14.
-  - Decision: keep `MIN_SCORE=0.30`, which rejects off-topic questions with margin. In-domain unsupported questions must be caught at generation (the evidence does not contain the answer).
-- **Tests (`tests/test_retrieval.py`):** 20 tests. They cover chunk count and vector size, metadata surviving storage, rebuild without duplicates, on-disk storage, ranking and top-k, the expected source for each supported case, abstention, the threshold, `response-style` not being retrievable, and overlap merge. Total: 50 tests passing.
-
-Run: `uv run python -m src.retrieval "question"` or `--cases`.
+- **Index:** Qdrant local mode on disk (`storage/qdrant`, set by `VECTOR_STORAGE_PATH`) with cosine distance. The collection is rebuilt from the current chunks. Point IDs are UUIDs derived from `chunk_id`, and every chunk field is stored as payload. An info file next to the index records the embedding settings it was built with.
 
 **Libraries:** sentence-transformers, qdrant-client
 
@@ -147,3 +137,35 @@ Branch: `pipeline`
 - **Tests (`tests/test_pipeline.py`):** 12 tests, one for each change scenario above, plus forced runs, missing output, status mode, and invalid data. Total: 65 tests passing.
 
 **Libraries:** Python standard library (`hashlib`, `json`), numpy, qdrant-client, sentence-transformers
+
+## Step 12 – Retrieval (`src/retrieval.py`)
+
+Branch: `retrieval-evaluation`
+
+- **Settings (`src/config.py`):** `TOP_K=3`, `MIN_SCORE=0.30`.
+- **Search only:** opens the index built by the pipeline and refuses an index built with different embedding settings. The question is embedded the same way as the chunks, and the top-k chunks are returned with their metadata.
+- **Threshold:** only hits with score ≥ `MIN_SCORE` count as evidence. With no hit left, the question is unsupported and the system abstains. The allowed citations are the source IDs of the hits.
+- **Split paragraphs:** retrieved parts of the same paragraph are merged in order without repeating the overlap.
+- **Tests (`tests/test_retrieval.py`):** on-disk index, missing index, embedding mismatch, ranking and top-k, expected source for each supported case, abstention, threshold, `response-style` not retrievable, overlap merge.
+
+Run: `uv run python -m src.retrieval "question"`
+
+**Libraries:** qdrant-client, sentence-transformers
+
+## Step 13 – Retrieval Evaluation (`src/retrieval_eval.py`)
+
+Branch: `retrieval-evaluation`
+
+- **Relevance:** a retrieved chunk is relevant when its source is in the case's `expected_sources`.
+- **Metrics (supported cases, k = 1, 3, 5):** hit@k, recall@k, precision@k, MRR, and terms@k (share of `required_terms` found in the retrieved text).
+- **Abstention (all cases):** decision accuracy at `MIN_SCORE`, false abstain and false answer lists, and a threshold sweep from 0.00 to 0.70.
+- **Results:**
+  - hit@1, recall@3, MRR, and terms@3 are all 1.00. precision@3 is 0.67 and precision@5 is 0.50, because each source has only 2–3 chunks.
+  - Decision accuracy is 12/14. The false answers are bank chargeback and shipping compensation, which are in-domain but unsupported. The best any threshold reaches is 12/14 (0.25–0.60), so `MIN_SCORE=0.30` stays.
+- **Pipeline:** the `check` stage now runs this evaluation, saves `report.json`, and warns if hit@1, recall@3, MRR, terms@3, or decision accuracy drops.
+- **Changes:** `run_cases` and `--cases` were removed from `retrieval.py`, which now only searches.
+- **Tests (`tests/test_retrieval_eval.py`):** 6 tests covering the metrics computed by hand, decision accuracy, and the report on the real data. Total: 70 tests passing.
+
+Run: `uv run python -m src.retrieval_eval` (add `--json` for the full report).
+
+**Libraries:** Python standard library, qdrant-client, sentence-transformers

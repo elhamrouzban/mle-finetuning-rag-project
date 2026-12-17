@@ -10,20 +10,19 @@ with the current embedding settings and embeds each question the same way.
 
 Run:
     uv run python -m src.retrieval "How long does standard shipping take?"
-    uv run python -m src.retrieval --cases     # all evaluation cases + threshold evidence
+
+Evaluation on the labeled cases lives in src/retrieval_eval.py.
 """
 
 from __future__ import annotations
 
-import json
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 
 import click
 from qdrant_client import QdrantClient
 
-from src.config import DATA_DIR, IndexSettings, RetrievalSettings, load_index_settings, load_retrieval_settings
+from src.config import IndexSettings, RetrievalSettings, load_index_settings, load_retrieval_settings
 from src.embeddings import Embedder
 from src.indexing import build_index, open_client, read_index_info
 from src.ingestion import Chunk
@@ -155,69 +154,10 @@ def merge_split_parts(hits: list[RetrievedChunk]) -> list[tuple[str, str]]:
     return [(source_id, text) for _, source_id, text in sorted(passages, key=lambda p: -p[0])]
 
 
-# ---------------------------------------------------------------------------
-# Evaluation cases (used by the pipeline's check stage and the CLI)
-# ---------------------------------------------------------------------------
-
-
-def run_cases(retriever: PolicyRetriever, cases_path: Path = DATA_DIR / "evaluation" / "cases.json") -> dict:
-    """Retrieve every evaluation case and summarize the threshold evidence."""
-    cases = json.loads(cases_path.read_text(encoding="utf-8"))
-    rows = []
-    for case in cases:
-        result = retriever.search(case["question"])
-        top = result.candidates[0]
-        rows.append(
-            {
-                "id": case["id"],
-                "should_abstain": case["should_abstain"],
-                "expected_sources": case["expected_sources"],
-                "top1_score": round(top.score, 4),
-                "top1_source": top.chunk.source_id,
-                "retrieved_sources": result.source_ids,
-                "expected_found": set(case["expected_sources"]) <= set(result.source_ids),
-                "decision": "answer" if result.supported else "abstain",
-                "decision_correct": result.supported != case["should_abstain"],
-            }
-        )
-    supported = [r for r in rows if not r["should_abstain"]]
-    unsupported = [r for r in rows if r["should_abstain"]]
-    return {
-        "min_score": retriever.settings.min_score,
-        "top_k": retriever.settings.top_k,
-        "cases": rows,
-        "expected_source_found": sum(r["expected_found"] for r in supported),
-        "supported_cases": len(supported),
-        "decision_correct": sum(r["decision_correct"] for r in rows),
-        "total_cases": len(rows),
-        "lowest_supported_top1": min((r["top1_score"] for r in supported), default=None),
-        "highest_unsupported_top1": max((r["top1_score"] for r in unsupported), default=None),
-    }
-
-
-def print_cases(summary: dict) -> None:
-    click.echo(f"{'case':<28}{'top-1':>7}  {'top-1 source':<18}{'expected':<18}{'decision':<9}ok")
-    for r in summary["cases"]:
-        expected = ",".join(r["expected_sources"]) or "(abstain)"
-        ok = "yes" if r["decision_correct"] else "NO"
-        click.echo(
-            f"{r['id']:<28}{r['top1_score']:>7.3f}  {r['top1_source']:<18}{expected:<18}{r['decision']:<9}{ok}"
-        )
-    click.echo(
-        f"\nExpected source in top-{summary['top_k']}: {summary['expected_source_found']}/{summary['supported_cases']}"
-    )
-    click.echo(
-        f"Decision accuracy at MIN_SCORE={summary['min_score']}: {summary['decision_correct']}/{summary['total_cases']}"
-    )
-    click.echo(f"Lowest top-1 score, supported cases:    {summary['lowest_supported_top1']:.3f}")
-    click.echo(f"Highest top-1 score, unsupported cases: {summary['highest_unsupported_top1']:.3f}")
-
-
 @click.command()
-@click.argument("question", required=False)
-@click.option("--cases", is_flag=True, help="Run every evaluation case and show the threshold evidence.")
+@click.argument("question")
 @click.option("--top-k", type=int, default=None, help="Override TOP_K.")
-def main(question: str | None, cases: bool, top_k: int | None) -> None:
+def main(question: str, top_k: int | None) -> None:
     """Retrieve evidence for a question from the pipeline's index."""
     settings = load_retrieval_settings()
     if top_k:
@@ -227,17 +167,12 @@ def main(question: str | None, cases: bool, top_k: int | None) -> None:
     except (IndexNotFoundError, IndexMismatchError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Index: {retriever.index_info['points']} chunks (top_k={settings.top_k}, min_score={settings.min_score})\n")
-    if cases:
-        print_cases(run_cases(retriever))
-    elif question:
-        click.echo(question)
-        result = retriever.search(question)
-        for hit in result.candidates:
-            mark = "evidence" if hit in result.hits else "below threshold"
-            click.echo(f"  {hit.rank}. {hit.score:.3f}  {hit.chunk.chunk_id:<24} {mark}")
-        click.echo(f"  -> {'answer' if result.supported else 'abstain'}; allowed citations: {result.source_ids or '-'}")
-    else:
-        raise click.UsageError("Give a QUESTION or --cases.")
+    click.echo(question)
+    result = retriever.search(question)
+    for hit in result.candidates:
+        mark = "evidence" if hit in result.hits else "below threshold"
+        click.echo(f"  {hit.rank}. {hit.score:.3f}  {hit.chunk.chunk_id:<24} {mark}")
+    click.echo(f"  -> {'answer' if result.supported else 'abstain'}; allowed citations: {result.source_ids or '-'}")
     retriever.close()
 
 
