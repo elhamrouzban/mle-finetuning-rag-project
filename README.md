@@ -228,7 +228,8 @@ validator, the pipeline, and the tests on every push and pull request.
 | [`src/embeddings.py`](src/embeddings.py) | Embedding model, text formats, and tokenizer. |
 | [`src/indexing.py`](src/indexing.py) | Builds the Qdrant collection. |
 | [`src/retrieval.py`](src/retrieval.py) | Searches the index; refuses an index built with a different embedding setup. |
-| [`src/retrieval_eval.py`](src/retrieval_eval.py) | Retrieval metrics and the abstention threshold sweep. |
+| [`src/retrieval_eval.py`](src/retrieval_eval.py) | Retrieval metrics, similarity scores, the threshold sweep, and the saved report. |
+| [`reports/`](reports/) | Saved evaluation reports. |
 | [`src/pipeline.py`](src/pipeline.py) | Runs the stages and tracks what changed. |
 | [`project-workflow.md`](project-workflow.md) | Step-by-step log of the project. |
 
@@ -238,6 +239,20 @@ validator, the pipeline, and the tests on every push and pull request.
 generated. A chunk is relevant when its source is one of the case's
 `expected_sources`.
 
+```bash
+uv run python -m src.retrieval_eval          # print the report (Markdown)
+uv run python -m src.retrieval_eval --save   # also write it to reports/
+uv run python -m src.retrieval_eval --json   # full report as JSON
+```
+
+The saved results are versioned in Git, so every change to data, chunking, or
+the embedding model shows up as a diff in the metrics:
+
+- [`reports/retrieval_evaluation.md`](reports/retrieval_evaluation.md): metrics, similarity scores, per-case results, threshold sweep, and threshold decision.
+- [`reports/retrieval_metrics.json`](reports/retrieval_metrics.json): the same numbers, machine-readable.
+
+Rerun `--save` and commit the reports after a change that affects retrieval.
+
 | Metric | Meaning |
 |---|---|
 | hit@k | A relevant chunk is in the top k. |
@@ -245,7 +260,8 @@ generated. A chunk is relevant when its source is one of the case's
 | precision@k | Share of the top k chunks that are relevant. |
 | MRR | 1 / rank of the first relevant chunk. |
 | terms@k | Share of the case's `required_terms` found in the top k chunk texts. |
-| decision accuracy | Answer when top-1 score ≥ `MIN_SCORE`, otherwise abstain. |
+| similarity | Cosine scores of relevant vs. irrelevant chunks, supported vs. should-abstain questions. |
+| decision accuracy | Answer when top-1 score ≥ `MIN_SCORE`, otherwise abstain; swept over thresholds 0.00–0.70. |
 
 Current results (10 supported, 4 unsupported cases):
 
@@ -257,8 +273,10 @@ Current results (10 supported, 4 unsupported cases):
 | terms | 1.00 | 1.00 | 1.00 |
 
 - MRR is 1.00. Precision drops at k=3 and k=5 because each source has only two or three chunks.
+- Mean cosine score: relevant chunks 0.57, irrelevant chunks 0.34 (top 3); top-1 of supported questions 0.52–0.89.
 - Decision accuracy at `MIN_SCORE=0.30` is 12/14. The two off-topic questions abstain (top-1 scores 0.13 and 0.21).
-- The two in-domain unsupported questions are answered: bank chargeback (0.65) and shipping compensation (0.55). They score higher than the weakest supported case (0.52), so no threshold separates them; 12/14 is the best any threshold reaches. The answer step must catch them.
+- The two in-domain unsupported questions are answered: bank chargeback (0.65) and shipping compensation (0.55). They score higher than the weakest supported case (0.52), so no threshold separates them; 12/14 is the best any threshold reaches (0.25–0.60). The answer step must catch them.
+- Threshold decision: keep `MIN_SCORE=0.30`. It is among the best thresholds and sits in the gap between off-topic questions (≤ 0.21) and the weakest supported question (0.52); the midpoint 0.36 would leave equal margin on both sides.
 
 ## Required Deliverables
 

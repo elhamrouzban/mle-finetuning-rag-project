@@ -169,3 +169,17 @@ Branch: `retrieval-evaluation`
 Run: `uv run python -m src.retrieval_eval` (add `--json` for the full report).
 
 **Libraries:** Python standard library, qdrant-client, sentence-transformers
+
+## Step 14 – Retrieval Report (`reports/`)
+
+Branch: `retrieval-report`
+
+- **Report:** `uv run python -m src.retrieval_eval --save` writes `reports/retrieval_evaluation.md` (readable) and `reports/retrieval_metrics.json` (machine-readable). Both are committed so metric changes show up in Git diffs.
+- **New in the evaluation:**
+  - **Similarity:** cosine scores for relevant and irrelevant chunks, and for supported and should-abstain questions. Mean top-3 score is 0.57 for relevant chunks and 0.34 for irrelevant ones.
+  - **Threshold sweep:** correct answers, false abstains, and false answers for each threshold from 0.00 to 0.70.
+  - **Separating gap:** off-topic questions score up to 0.21 and the weakest supported question scores 0.52 (midpoint 0.36).
+- **Threshold decision:** keep `MIN_SCORE=0.30`. It is one of the best thresholds (12/14 correct, 0.25–0.60) and lies inside the gap. Bank chargeback and shipping compensation cannot be separated by any threshold and must be caught at generation.
+- **Tests:** 2 new tests for the similarity statistics, the gap, and the saved report. Total: 72 tests passing.
+
+**Libraries:** Python standard library
