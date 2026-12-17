@@ -147,6 +147,90 @@ code .
 
 Select the Python interpreter in `.venv/` created by `uv sync`.
 
+---
+
+### 7. Build the Index
+
+```bash
+uv run python -m src.pipeline
+```
+
+The first run downloads the embedding model and builds the vector index in
+`storage/qdrant`. See [Data Pipeline](#data-pipeline) below.
+
+## Data Pipeline
+
+One command prepares everything retrieval needs. Each stage has its own module:
+
+```mermaid
+flowchart LR
+    V["validate<br/>validate_data.py"] --> L["load<br/>ingestion.py"]
+    L --> C["chunk<br/>ingestion.py"]
+    C --> E["embed<br/>embeddings.py"]
+    E --> I["index<br/>indexing.py"]
+    I --> K["check<br/>retrieval.py"]
+```
+
+| Stage | What it does | Output |
+|---|---|---|
+| `validate` | Checks the knowledge base, training, and evaluation data: fields, types, duplicate IDs, sources, citations, leakage. | `artifacts/pipeline/validate/` |
+| `load` | Reads the Markdown policies into documents and paragraphs. | `artifacts/pipeline/load/` |
+| `chunk` | One paragraph per chunk; long paragraphs are split with overlap, measured with the embedding tokenizer. | `artifacts/pipeline/chunk/chunks.jsonl` |
+| `embed` | Embeds every chunk with the pinned Sentence Transformers model. | `artifacts/pipeline/embed/` |
+| `index` | Writes the vectors and chunk metadata to Qdrant (local mode). | `storage/qdrant` |
+| `check` | Runs the evaluation questions against the index and warns if retrieval got worse. | `artifacts/pipeline/check/report.json` |
+
+### Which Pipeline Runs When
+
+You do not pick a pipeline by hand. Each stage records a hash of its inputs,
+settings, and code, and the command reruns only the stages that are out of date:
+
+| You changed | Stages that run |
+|---|---|
+| Knowledge base (`data/knowledge_base/`) | all stages |
+| Training data only | `validate` |
+| Evaluation cases only | `validate`, `check` |
+| Chunking settings or chunking code | `chunk` → `embed` → `index` → `check` |
+| Embedding model or revision | `chunk` → `embed` → `index` → `check` (chunk sizes use the model's tokenizer) |
+| `TOP_K` or `MIN_SCORE` | `check` |
+
+If a stage reruns but produces the same output, the stages after it are skipped.
+
+### Commands
+
+```bash
+uv run python -m src.pipeline                 # run only what is out of date
+uv run python -m src.pipeline --status        # show what would run, change nothing
+uv run python -m src.pipeline --from embed    # force a stage and everything after it
+uv run python -m src.pipeline --force         # rebuild everything
+```
+
+Single steps, for inspecting results:
+
+```bash
+uv run python -m src.validate_data [--strict]   # data checks only
+uv run python -m src.ingestion [--json]         # show the chunks and their metadata
+uv run python -m src.retrieval "How do I get a refund?"
+uv run python -m src.retrieval --cases [--top-k 5]
+uv run pytest                                   # all tests
+```
+
+Settings live in `.env` (see [`.env.example`](.env.example)). CI runs the
+validator, the pipeline, and the tests on every push and pull request.
+
+### Code Layout
+
+| Module | Responsibility |
+|---|---|
+| [`src/config.py`](src/config.py) | Paths and settings for each stage, read from `.env`. |
+| [`src/validate_data.py`](src/validate_data.py) | Data contracts for all three datasets. |
+| [`src/ingestion.py`](src/ingestion.py) | Markdown parsing and chunking. |
+| [`src/embeddings.py`](src/embeddings.py) | Embedding model, text formats, and tokenizer. |
+| [`src/indexing.py`](src/indexing.py) | Builds the Qdrant collection. |
+| [`src/retrieval.py`](src/retrieval.py) | Searches the index; refuses an index built with a different embedding setup. |
+| [`src/pipeline.py`](src/pipeline.py) | Runs the stages and tracks what changed. |
+| [`project-workflow.md`](project-workflow.md) | Step-by-step log of the project. |
+
 ## Required Deliverables
 
 Your repository must include:
