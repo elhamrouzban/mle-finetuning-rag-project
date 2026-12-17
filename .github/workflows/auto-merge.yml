@@ -1,0 +1,34 @@
+name: Auto-merge
+
+# Turns on GitHub auto-merge for every pull request into main. GitHub then
+# merges the pull request by itself once all required status checks (the
+# "validate" job of data-validation.yml) pass; if a check fails, nothing is
+# merged. Requires, in the repository settings: "Allow auto-merge", a ruleset
+# on main that requires the "validate" check, and Actions permission to
+# create and approve pull requests.
+
+on:
+  # pull_request_target runs this file from main, never from the pull
+  # request's branch, and does not check out any pull request code.
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  enable-auto-merge:
+    # Only branches of this repository (not forks) and only ready pull requests.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enable auto-merge (merge commit)
+        run: gh pr merge --auto --merge "$PR_URL"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
