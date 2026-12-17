@@ -86,3 +86,17 @@ Branch: `ingestion-chunking`
 Run: `uv run python -m src.ingestion` (add `--json` to print all metadata).
 
 **Libraries:** sentence-transformers (tokenizer), pydantic (`Chunk` model), python-dotenv, click
+
+## Step 9 – Automatic Merge (`.github/workflows/auto-merge.yml`)
+
+Branch: `auto-merge`
+
+- Every pull request into `main` gets GitHub auto-merge turned on. It merges itself (as a merge commit) only after the required `validate` check passes. If a check fails, nothing is merged.
+- Security: the workflow runs with `pull_request_target`, so its definition always comes from `main` and no pull-request code is run. It skips forks and draft pull requests.
+- One-time repository settings:
+  - **Allow auto-merge**
+  - A ruleset on `main` that requires a pull request and the `validate` check
+  - Actions permission to create and approve pull requests
+- The workflow becomes active only after this branch is merged into `main`, so the first merge is done by hand.
+
+**Tools:** GitHub Actions, GitHub auto-merge, GitHub CLI (`gh`, preinstalled on runners)
