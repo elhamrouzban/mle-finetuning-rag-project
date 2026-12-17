@@ -66,3 +66,23 @@ Run: `uv run pytest`
 - Connected the remote over SSH and pushed `main` and `data-validation` to GitHub.
 
 **Tools:** Git, GitHub, SSH
+
+## Step 8 – Document Ingestion and Chunking (`src/ingestion.py`)
+
+Branch: `ingestion-chunking`
+
+- **Settings (`src/config.py`, `.env.example`):** embedding model `all-MiniLM-L6-v2` pinned to a fixed revision; `MAX_CHUNK_TOKENS=128`; `CHUNK_OVERLAP_TOKENS=32`; `EXCLUDED_SOURCES=response-style`.
+- **Loading:** runs data validation first and stops on errors. For each Markdown file it keeps `source_id` (the file name), `title` (the `# Title` line), and paragraphs (wrapped lines joined).
+- **Chunking:**
+  - One paragraph = one chunk when `title: text` fits the token limit.
+  - Tokens are counted with the embedding model's own tokenizer. The limit is `min(MAX_CHUNK_TOKENS, model max_seq_length)`.
+  - A paragraph that is too long is split at sentences, and a sentence that is too long is split at words. No text is truncated.
+  - Overlap: each split part starts with the last 1–2 sentences (or last words) of the previous part. The overlap counts toward the limit and is used only inside one paragraph.
+- **Chunk metadata:** `chunk_id` (e.g. `refunds#p2.1`), `source_id`, `title`, `section`, `source_path`, `chunk_index`, `paragraph_index`, `part_index`, `part_count`, `text`, `char_start`, `char_end`, `has_overlap`, `overlap_chars`, `overlap_from_chunk_id`, `prev_chunk_id`, `next_chunk_id`, `token_count`. Only `title` and `text` are embedded; everything else is stored as payload.
+- **`response-style.md`** is kept out of the index and will be used in the prompt, so it cannot become the nearest match for unsupported questions.
+- **Result:** 13 chunks from 5 sources (largest: 48 tokens); no current paragraph needed splitting.
+- **Tests (`tests/test_ingestion.py`):** 12 tests. They cover loading, the token limit, overlap, metadata links, rebuilding the original text with nothing lost, and the real tokenizer. Total: 30 tests passing.
+
+Run: `uv run python -m src.ingestion` (add `--json` to print all metadata).
+
+**Libraries:** sentence-transformers (tokenizer), pydantic (`Chunk` model), python-dotenv, click
