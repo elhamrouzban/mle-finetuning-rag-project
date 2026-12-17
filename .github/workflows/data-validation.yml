@@ -21,5 +21,8 @@ jobs:
       - name: Validate knowledge base, training, and evaluation data
         run: uv run python -m src.validate_data
 
+      - name: Run the data pipeline (validate, load, chunk, embed, index, check)
+        run: uv run python -m src.pipeline
+
       - name: Run tests
         run: uv run pytest -q

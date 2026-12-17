@@ -6,15 +6,14 @@ from pathlib import Path
 import pytest
 
 from src.config import DATA_DIR, KNOWLEDGE_BASE_DIR, ChunkingSettings
+from src.embeddings import Embedder, document_text
 from src.ingestion import (
     Chunk,
     DataValidationError,
     Document,
     Paragraph,
     build_chunks,
-    embedding_text,
     load_documents,
-    load_token_counter,
     parse_markdown,
 )
 
@@ -89,7 +88,7 @@ def long_paragraph(sentences: int = 30, words: int = 9) -> str:
 def assert_parts_are_consistent(chunks: list[Chunk], paragraph: str, counter, limit: int) -> None:
     # No chunk is longer than the limit, title and overlap included.
     for chunk in chunks:
-        assert chunk.token_count == counter.count(embedding_text(chunk.title, chunk.text))
+        assert chunk.token_count == counter.count(document_text(chunk.title, chunk.text))
         assert chunk.token_count <= limit
     # New text, without overlap, rebuilds the paragraph exactly: nothing lost or repeated.
     assert " ".join(paragraph[c.char_start : c.char_end] for c in chunks) == paragraph
@@ -178,7 +177,7 @@ def test_invalid_overlap_setting():
 def test_real_tokenizer_respects_limit():
     """Uses the pinned embedding model's tokenizer (downloads it on first run)."""
     settings = ChunkingSettings()
-    counter = load_token_counter(settings)
+    counter = Embedder().token_counter()
     limit = min(settings.max_chunk_tokens, counter.max_length)
 
     chunks = build_chunks(load_documents(), counter, settings)
