@@ -1,15 +1,12 @@
-"""Embed policy chunks, index them in Qdrant, and retrieve evidence.
+"""Retrieve policy evidence from an existing Qdrant index.
 
-- Embeddings: the pinned Sentence Transformers model; chunks are embedded as
-  "title: text", questions as plain text; vectors are L2-normalized.
-- Index: Qdrant local mode (in memory, or on disk with VECTOR_STORAGE_PATH),
-  cosine distance. Every command rebuilds the collection from the current
-  knowledge base, so the index never serves stale policy text.
-- Point ID: a UUID derived from chunk_id, so rebuilding gives the same IDs.
-- Payload: every Chunk field (source_id, title, chunk position, text, overlap
-  links, ...), so the metadata survives vector storage.
+Retrieval does not build anything: the index comes from the pipeline
+(`uv run python -m src.pipeline`). Retrieval checks that the index was made
+with the current embedding settings and embeds each question the same way.
+
 - Search: top-k by cosine similarity. Hits below MIN_SCORE are not evidence;
   with no hit left, the question is unsupported and the system abstains.
+- Split paragraphs: retrieved parts are merged without repeating the overlap.
 
 Run:
     uv run python -m src.retrieval "How long does standard shipping take?"
@@ -19,29 +16,25 @@ Run:
 from __future__ import annotations
 
 import json
-import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 import click
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, PointStruct, VectorParams
 
-from src.config import (
-    DATA_DIR,
-    IndexSettings,
-    RetrievalSettings,
-    load_chunking_settings,
-    load_retrieval_settings,
-)
+from src.config import DATA_DIR, IndexSettings, RetrievalSettings, load_index_settings, load_retrieval_settings
 from src.embeddings import Embedder
-from src.ingestion import Chunk, ingest
+from src.indexing import build_index, open_client, read_index_info
+from src.ingestion import Chunk
 
-POINT_ID_NAMESPACE = uuid.UUID("6f1c2c0e-8d7a-4f1e-9a51-3f0b6c1d2e7a")
+
+class IndexNotFoundError(RuntimeError):
+    """No index on disk yet."""
 
 
-def point_id(chunk_id: str) -> str:
-    return str(uuid.uuid5(POINT_ID_NAMESPACE, chunk_id))
+class IndexMismatchError(RuntimeError):
+    """The index was built with different embedding settings than the current ones."""
 
 
 @dataclass(frozen=True)
@@ -72,52 +65,61 @@ class RetrievalResult:
 class PolicyRetriever:
     def __init__(
         self,
+        client: QdrantClient,
+        index_info: dict,
+        embedder: Embedder,
+        settings: RetrievalSettings | None = None,
+    ) -> None:
+        if index_info.get("embedding") != embedder.fingerprint():
+            raise IndexMismatchError(
+                "The index was built with different embedding settings than the current ones. "
+                "Rebuild it with: uv run python -m src.pipeline"
+            )
+        self.client = client
+        self.collection = index_info["collection"]
+        self.index_info = index_info
+        self.embedder = embedder
+        self.settings = settings or load_retrieval_settings()
+
+    @classmethod
+    def open(
+        cls,
         settings: RetrievalSettings | None = None,
         index_settings: IndexSettings | None = None,
         embedder: Embedder | None = None,
-        client: QdrantClient | None = None,
-    ) -> None:
-        self.settings = settings or load_retrieval_settings()
-        self.index_settings = index_settings or IndexSettings()
-        self.embedder = embedder or Embedder()
-        self.client = client or (
-            QdrantClient(path=self.index_settings.storage_path)
-            if self.index_settings.storage_path
-            else QdrantClient(":memory:")
-        )
+    ) -> PolicyRetriever:
+        """Open the index the pipeline built on disk."""
+        index_settings = index_settings or load_index_settings()
+        info = read_index_info(index_settings)
+        if info is None:
+            raise IndexNotFoundError(
+                f"No index at {index_settings.storage_path}. Build it with: uv run python -m src.pipeline"
+            )
+        return cls(open_client(index_settings), info, embedder or Embedder(), settings)
 
     @classmethod
-    def from_knowledge_base(cls, settings: RetrievalSettings | None = None) -> PolicyRetriever:
-        """Validate, chunk, embed, and index the current knowledge base."""
-        retriever = cls(settings)
-        retriever.build(ingest(load_chunking_settings(), retriever.embedder))
-        return retriever
+    def in_memory(
+        cls,
+        chunks: list[Chunk],
+        settings: RetrievalSettings | None = None,
+        embedder: Embedder | None = None,
+    ) -> PolicyRetriever:
+        """Embed and index chunks in memory (tests and quick experiments)."""
+        embedder = embedder or Embedder()
+        client = QdrantClient(":memory:")
+        vectors = embedder.embed_documents([(c.title, c.text) for c in chunks])
+        info = build_index(chunks, vectors, embedder.fingerprint(), IndexSettings(), client)
+        return cls(client, info, embedder, settings)
 
-    def build(self, chunks: list[Chunk]) -> int:
-        """(Re)create the collection and index every chunk with its metadata."""
-        if not chunks:
-            raise ValueError("No chunks to index")
-        name = self.index_settings.collection
-        if self.client.collection_exists(name):
-            self.client.delete_collection(name)
-        vectors = self.embedder.embed_documents([(c.title, c.text) for c in chunks])
-        self.client.create_collection(name, vectors_config=VectorParams(size=vectors.shape[1], distance=Distance.COSINE))
-        self.client.upsert(
-            name,
-            points=[
-                PointStruct(id=point_id(chunk.chunk_id), vector=vector.tolist(), payload=chunk.model_dump())
-                for chunk, vector in zip(chunks, vectors, strict=True)
-            ],
-            wait=True,
-        )
-        return self.client.count(name, exact=True).count
+    def close(self) -> None:
+        self.client.close()
 
     def search(self, question: str, top_k: int | None = None) -> RetrievalResult:
         if not question.strip():
             raise ValueError("Question is empty")
         vector = self.embedder.embed_query(question).tolist()
         points = self.client.query_points(
-            self.index_settings.collection, query=vector, limit=top_k or self.settings.top_k, with_payload=True
+            self.collection, query=vector, limit=top_k or self.settings.top_k, with_payload=True
         ).points
         candidates = [
             RetrievedChunk(chunk=Chunk(**point.payload), score=float(point.score), rank=rank)
@@ -154,36 +156,61 @@ def merge_split_parts(hits: list[RetrievedChunk]) -> list[tuple[str, str]]:
 
 
 # ---------------------------------------------------------------------------
-# Command line
+# Evaluation cases (used by the pipeline's check stage and the CLI)
 # ---------------------------------------------------------------------------
 
 
-def _print_result(result: RetrievalResult) -> None:
-    for hit in result.candidates:
-        mark = "evidence" if hit in result.hits else "below threshold"
-        click.echo(f"  {hit.rank}. {hit.score:.3f}  {hit.chunk.chunk_id:<24} {mark}")
-    decision = "answer" if result.supported else "abstain"
-    click.echo(f"  -> {decision}; allowed citations: {result.source_ids or '-'}")
-
-
-def _run_cases(retriever: PolicyRetriever) -> None:
-    cases = json.loads((DATA_DIR / "evaluation" / "cases.json").read_text(encoding="utf-8"))
-    supported_scores, unsupported_scores, correct = [], [], 0
-    click.echo(f"{'case':<28}{'top-1':>7}  {'top-1 source':<18}{'expected':<18}{'decision':<9}ok")
+def run_cases(retriever: PolicyRetriever, cases_path: Path = DATA_DIR / "evaluation" / "cases.json") -> dict:
+    """Retrieve every evaluation case and summarize the threshold evidence."""
+    cases = json.loads(cases_path.read_text(encoding="utf-8"))
+    rows = []
     for case in cases:
         result = retriever.search(case["question"])
         top = result.candidates[0]
-        (unsupported_scores if case["should_abstain"] else supported_scores).append(top.score)
-        ok = result.supported != case["should_abstain"]
-        correct += ok
-        expected = ",".join(case["expected_sources"]) or "(abstain)"
-        decision = "answer" if result.supported else "abstain"
-        click.echo(
-            f"{case['id']:<28}{top.score:>7.3f}  {top.chunk.source_id:<18}{expected:<18}{decision:<9}{'yes' if ok else 'NO'}"
+        rows.append(
+            {
+                "id": case["id"],
+                "should_abstain": case["should_abstain"],
+                "expected_sources": case["expected_sources"],
+                "top1_score": round(top.score, 4),
+                "top1_source": top.chunk.source_id,
+                "retrieved_sources": result.source_ids,
+                "expected_found": set(case["expected_sources"]) <= set(result.source_ids),
+                "decision": "answer" if result.supported else "abstain",
+                "decision_correct": result.supported != case["should_abstain"],
+            }
         )
-    click.echo(f"\nDecision accuracy at MIN_SCORE={retriever.settings.min_score}: {correct}/{len(cases)}")
-    click.echo(f"Lowest top-1 score, supported cases:    {min(supported_scores):.3f}")
-    click.echo(f"Highest top-1 score, unsupported cases: {max(unsupported_scores):.3f}")
+    supported = [r for r in rows if not r["should_abstain"]]
+    unsupported = [r for r in rows if r["should_abstain"]]
+    return {
+        "min_score": retriever.settings.min_score,
+        "top_k": retriever.settings.top_k,
+        "cases": rows,
+        "expected_source_found": sum(r["expected_found"] for r in supported),
+        "supported_cases": len(supported),
+        "decision_correct": sum(r["decision_correct"] for r in rows),
+        "total_cases": len(rows),
+        "lowest_supported_top1": min((r["top1_score"] for r in supported), default=None),
+        "highest_unsupported_top1": max((r["top1_score"] for r in unsupported), default=None),
+    }
+
+
+def print_cases(summary: dict) -> None:
+    click.echo(f"{'case':<28}{'top-1':>7}  {'top-1 source':<18}{'expected':<18}{'decision':<9}ok")
+    for r in summary["cases"]:
+        expected = ",".join(r["expected_sources"]) or "(abstain)"
+        ok = "yes" if r["decision_correct"] else "NO"
+        click.echo(
+            f"{r['id']:<28}{r['top1_score']:>7.3f}  {r['top1_source']:<18}{expected:<18}{r['decision']:<9}{ok}"
+        )
+    click.echo(
+        f"\nExpected source in top-{summary['top_k']}: {summary['expected_source_found']}/{summary['supported_cases']}"
+    )
+    click.echo(
+        f"Decision accuracy at MIN_SCORE={summary['min_score']}: {summary['decision_correct']}/{summary['total_cases']}"
+    )
+    click.echo(f"Lowest top-1 score, supported cases:    {summary['lowest_supported_top1']:.3f}")
+    click.echo(f"Highest top-1 score, unsupported cases: {summary['highest_unsupported_top1']:.3f}")
 
 
 @click.command()
@@ -191,22 +218,27 @@ def _run_cases(retriever: PolicyRetriever) -> None:
 @click.option("--cases", is_flag=True, help="Run every evaluation case and show the threshold evidence.")
 @click.option("--top-k", type=int, default=None, help="Override TOP_K.")
 def main(question: str | None, cases: bool, top_k: int | None) -> None:
-    """Build the index and retrieve evidence for a question."""
+    """Retrieve evidence for a question from the pipeline's index."""
     settings = load_retrieval_settings()
     if top_k:
         settings = replace(settings, top_k=top_k)
-    retriever = PolicyRetriever.from_knowledge_base(settings)
-    click.echo(
-        f"Indexed {retriever.client.count(retriever.index_settings.collection).count} chunks "
-        f"(top_k={settings.top_k}, min_score={settings.min_score})\n"
-    )
+    try:
+        retriever = PolicyRetriever.open(settings)
+    except (IndexNotFoundError, IndexMismatchError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Index: {retriever.index_info['points']} chunks (top_k={settings.top_k}, min_score={settings.min_score})\n")
     if cases:
-        _run_cases(retriever)
+        print_cases(run_cases(retriever))
     elif question:
         click.echo(question)
-        _print_result(retriever.search(question))
+        result = retriever.search(question)
+        for hit in result.candidates:
+            mark = "evidence" if hit in result.hits else "below threshold"
+            click.echo(f"  {hit.rank}. {hit.score:.3f}  {hit.chunk.chunk_id:<24} {mark}")
+        click.echo(f"  -> {'answer' if result.supported else 'abstain'}; allowed citations: {result.source_ids or '-'}")
     else:
         raise click.UsageError("Give a QUESTION or --cases.")
+    retriever.close()
 
 
 if __name__ == "__main__":
