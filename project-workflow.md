@@ -100,3 +100,22 @@ Branch: `auto-merge`
 - The workflow becomes active only after this branch is merged into `main`, so the first merge is done by hand.
 
 **Tools:** GitHub Actions, GitHub auto-merge, GitHub CLI (`gh`, preinstalled on runners)
+
+## Step 10 – Embedding and Indexing (`src/retrieval.py`)
+
+Branch: `embedding-indexing`
+
+- **Settings (`src/config.py`):** `TOP_K=3`, `MIN_SCORE=0.30`, `VECTOR_STORAGE_PATH` (empty = in memory).
+- **Embedding:** pinned `all-MiniLM-L6-v2` (384 dimensions). Chunks are embedded as `title: text`, questions as plain text, and vectors are normalized.
+- **Index:** Qdrant local mode with cosine distance. The collection is rebuilt on every run from the current knowledge base. Point IDs are UUIDs derived from `chunk_id`, and every chunk field is stored as payload.
+- **Search:** returns the top-k chunks. Only hits with score ≥ `MIN_SCORE` count as evidence; if none is left, the system abstains. Retrieved parts of a split paragraph are merged without repeating the overlap.
+- **Threshold evidence** (`uv run python -m src.retrieval --cases`):
+  - Supported cases: top-1 source correct 10/10; lowest top-1 score 0.516.
+  - Off-topic questions (cafeteria, bicycle): 0.131 / 0.209, so they abstain.
+  - In-domain unsupported questions (bank chargeback, shipping compensation): 0.653 / 0.545. These are higher than a supported case, so no threshold can separate them. Decision accuracy: 12/14.
+  - Decision: keep `MIN_SCORE=0.30`, which rejects off-topic questions with margin. In-domain unsupported questions must be caught at generation (the evidence does not contain the answer).
+- **Tests (`tests/test_retrieval.py`):** 20 tests. They cover chunk count and vector size, metadata surviving storage, rebuild without duplicates, on-disk storage, ranking and top-k, the expected source for each supported case, abstention, the threshold, `response-style` not being retrievable, and overlap merge. Total: 50 tests passing.
+
+Run: `uv run python -m src.retrieval "question"` or `--cases`.
+
+**Libraries:** sentence-transformers, qdrant-client
