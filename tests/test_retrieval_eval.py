@@ -8,7 +8,7 @@ from src.config import DATA_DIR, RetrievalSettings
 from src.embeddings import Embedder
 from src.ingestion import ingest
 from src.retrieval import PolicyRetriever
-from src.retrieval_eval import THRESHOLDS, decision_accuracy, evaluate, ranking_metrics
+from src.retrieval_eval import THRESHOLDS, decision_accuracy, evaluate, markdown_report, ranking_metrics, save_report, threshold_row
 
 CASES = json.loads((DATA_DIR / "evaluation" / "cases.json").read_text(encoding="utf-8"))
 
@@ -41,6 +41,7 @@ def test_decision_accuracy_counts_answers_and_abstentions():
     assert decision_accuracy(scores, abstain, 0.3) == 3  # in-domain unsupported case answered
     assert decision_accuracy(scores, abstain, 0.55) == 2  # supported case at 0.5 now abstains
     assert decision_accuracy(scores, abstain, 0.9) == 2
+    assert threshold_row(scores, abstain, 0.55) == {"correct": 2, "false_abstain": 1, "false_answer": 1}
 
 
 @pytest.fixture(scope="module")
@@ -71,3 +72,21 @@ def test_abstention_summary(report):
     assert abstention["decision_correct"] == abstention["total_cases"] - len(abstention["false_answer"])
     assert set(abstention["threshold_sweep"]) == {f"{t:.2f}" for t in THRESHOLDS}
     assert f"{report['settings']['min_score']:.2f}" in abstention["best_thresholds"]
+
+
+def test_similarity_and_threshold_gap(report):
+    similarity = report["summary"]["similarity"]
+    assert similarity["relevant_chunks_top3"]["mean"] > similarity["irrelevant_chunks_top3"]["mean"]
+    gap = report["summary"]["abstention"]["separating_gap"]
+    assert gap["from"] < gap["midpoint"] < gap["to"] == report["summary"]["abstention"]["lowest_supported_top1"]
+    assert gap["min_score_inside"]
+
+
+def test_saved_report(report, tmp_path):
+    markdown, metrics = save_report(report, tmp_path)
+    text = markdown.read_text()
+    assert text == markdown_report(report)
+    for heading in ("## Ranking Quality", "## Similarity Scores", "## Per Case", "## Threshold", "### Threshold Decision"):
+        assert heading in text
+    assert all(case["id"] in text for case in CASES)
+    assert json.loads(metrics.read_text())["summary"] == report["summary"]

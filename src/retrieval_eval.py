@@ -12,13 +12,17 @@ should abstain have no relevant source):
 - terms@k      share of the case's required terms found in the top k chunk texts
                (does the evidence contain what the answer must say?)
 
+Similarity: the cosine scores of the retrieved chunks, for relevant and
+irrelevant chunks and for supported and unsupported questions.
+
 Abstention uses every case: the system answers when the top-1 score reaches
-MIN_SCORE. The report also sweeps the threshold to show which values would
-make the best answer/abstain decisions.
+MIN_SCORE. The report sweeps the threshold to show which values make the best
+answer/abstain decisions and where MIN_SCORE sits between the score groups.
 
 Run:
     uv run python -m src.retrieval_eval           # summary + per-case table
     uv run python -m src.retrieval_eval --json    # full report as JSON
+    uv run python -m src.retrieval_eval --save    # write reports/retrieval_evaluation.md and reports/retrieval_metrics.json
 """
 
 from __future__ import annotations
@@ -29,13 +33,14 @@ from pathlib import Path
 
 import click
 
-from src.config import DATA_DIR, load_retrieval_settings
+from src.config import DATA_DIR, PROJECT_ROOT, load_retrieval_settings
 from src.retrieval import IndexMismatchError, IndexNotFoundError, PolicyRetriever
 
 K_VALUES = (1, 3, 5)
 THRESHOLDS = tuple(round(0.05 * i, 2) for i in range(15))  # 0.00 .. 0.70
 RANKING_METRICS = ("hit", "recall", "precision", "terms")
 DEFAULT_CASES_PATH = DATA_DIR / "evaluation" / "cases.json"
+REPORTS_DIR = PROJECT_ROOT / "reports"
 
 
 def ranking_metrics(
@@ -67,6 +72,22 @@ def decision_accuracy(top1_scores: list[float], should_abstain: list[bool], thre
     return sum((score >= threshold) != abstain for score, abstain in zip(top1_scores, should_abstain))
 
 
+def threshold_row(top1_scores: list[float], should_abstain: list[bool], threshold: float) -> dict[str, int]:
+    """Decisions at one threshold: correct, supported cases that abstain, unsupported cases that answer."""
+    pairs = list(zip(top1_scores, should_abstain))
+    return {
+        "correct": decision_accuracy(top1_scores, should_abstain, threshold),
+        "false_abstain": sum(score < threshold and not abstain for score, abstain in pairs),
+        "false_answer": sum(score >= threshold and abstain for score, abstain in pairs),
+    }
+
+
+def _stats(values: list[float]) -> dict | None:
+    if not values:
+        return None
+    return {"min": round(min(values), 4), "mean": round(sum(values) / len(values), 4), "max": round(max(values), 4)}
+
+
 def evaluate(retriever: PolicyRetriever, cases_path: Path = DEFAULT_CASES_PATH, ks: tuple[int, ...] = K_VALUES) -> dict:
     """Search every case and return per-case results plus the summary."""
     cases = json.loads(cases_path.read_text(encoding="utf-8"))
@@ -83,6 +104,8 @@ def evaluate(retriever: PolicyRetriever, cases_path: Path = DEFAULT_CASES_PATH, 
             "ranked_chunks": [c.chunk.chunk_id for c in candidates],
             "top1_source": candidates[0].chunk.source_id,
             "top1_score": round(top1, 4),
+            "scores": [round(c.score, 4) for c in candidates],
+            "relevant": [c.chunk.source_id in case["expected_sources"] for c in candidates],
             "decision": "answer" if top1 >= min_score else "abstain",
         }
         row["decision_correct"] = (row["decision"] == "answer") != case["should_abstain"]
@@ -96,11 +119,18 @@ def evaluate(retriever: PolicyRetriever, cases_path: Path = DEFAULT_CASES_PATH, 
             )
             row["metrics"] = {name: round(value, 4) for name, value in metrics.items()}
         rows.append(row)
-    return {"settings": {"top_k": retriever.settings.top_k, "min_score": min_score, "k_values": list(ks)},
-            "summary": summarize(rows, ks, min_score), "cases": rows}
+    settings = {
+        "embedding_model": retriever.index_info["embedding"]["model"],
+        "embedding_revision": retriever.index_info["embedding"]["revision"],
+        "indexed_chunks": retriever.index_info["points"],
+        "top_k": retriever.settings.top_k,
+        "min_score": min_score,
+        "k_values": list(ks),
+    }
+    return {"settings": settings, "summary": summarize(rows, ks, min_score, retriever.settings.top_k), "cases": rows}
 
 
-def summarize(rows: list[dict], ks: tuple[int, ...], min_score: float) -> dict:
+def summarize(rows: list[dict], ks: tuple[int, ...], min_score: float, top_k: int = 3) -> dict:
     supported = [r for r in rows if not r["should_abstain"]]
     unsupported = [r for r in rows if r["should_abstain"]]
     ranking = {}
@@ -110,66 +140,167 @@ def summarize(rows: list[dict], ks: tuple[int, ...], min_score: float) -> dict:
 
     scores = [r["top1_score"] for r in rows]
     abstain = [r["should_abstain"] for r in rows]
-    sweep = {f"{t:.2f}": decision_accuracy(scores, abstain, t) for t in THRESHOLDS}
-    best = max(sweep.values())
+    sweep = {f"{t:.2f}": threshold_row(scores, abstain, t) for t in THRESHOLDS}
+    best = max(row["correct"] for row in sweep.values())
+
+    lowest_supported = min((r["top1_score"] for r in supported), default=None)
+    below = [r["top1_score"] for r in unsupported if lowest_supported is None or r["top1_score"] < lowest_supported]
+    gap = None
+    if below and lowest_supported is not None:
+        low, high = max(below), lowest_supported
+        gap = {"from": low, "to": high, "midpoint": round((low + high) / 2, 4), "min_score_inside": low < min_score <= high}
+
+    in_top_k = [(score, rel) for r in supported for score, rel in zip(r["scores"][:top_k], r["relevant"][:top_k])]
+    similarity = {
+        "supported_top1": _stats([r["top1_score"] for r in supported]),
+        "unsupported_top1": _stats([r["top1_score"] for r in unsupported]),
+        f"relevant_chunks_top{top_k}": _stats([score for score, rel in in_top_k if rel]),
+        f"irrelevant_chunks_top{top_k}": _stats([score for score, rel in in_top_k if not rel]),
+    }
     return {
         "supported_cases": len(supported),
         "unsupported_cases": len(unsupported),
         "ranking": ranking,
+        "similarity": similarity,
         "abstention": {
             "min_score": min_score,
             "decision_correct": sum(r["decision_correct"] for r in rows),
             "total_cases": len(rows),
             "false_abstain": [r["id"] for r in supported if r["decision"] == "abstain"],
             "false_answer": [r["id"] for r in unsupported if r["decision"] == "answer"],
-            "lowest_supported_top1": min((r["top1_score"] for r in supported), default=None),
+            "lowest_supported_top1": lowest_supported,
             "highest_unsupported_top1": max((r["top1_score"] for r in unsupported), default=None),
             "threshold_sweep": sweep,
-            "best_thresholds": [t for t, correct in sweep.items() if correct == best],
+            "best_thresholds": [t for t, row in sweep.items() if row["correct"] == best],
             "best_decision_correct": best,
+            "separating_gap": gap,
         },
     }
 
 
-def print_report(report: dict) -> None:
-    summary, ks = report["summary"], report["settings"]["k_values"]
-    ranking, abstention = summary["ranking"], summary["abstention"]
+def _fmt(value: float | None) -> str:
+    return "-" if value is None else f"{value:.3f}"
 
-    click.echo(f"Ranking quality ({summary['supported_cases']} supported cases)")
-    click.echo(f"  {'metric':<11}" + "".join(f"{'@' + str(k):>8}" for k in ks))
+
+def markdown_report(report: dict) -> str:
+    """The report as Markdown: printed by the CLI and saved by --save."""
+    settings, summary = report["settings"], report["summary"]
+    ks, top_k = settings["k_values"], settings["top_k"]
+    ranking, similarity, abstention = summary["ranking"], summary["similarity"], summary["abstention"]
+    lines = [
+        "# Retrieval Evaluation",
+        "",
+        "Generated by `uv run python -m src.retrieval_eval --save`. Do not edit by hand.",
+        "",
+        "## Setup",
+        "",
+        f"- Embedding model: `{settings['embedding_model']}` (revision `{settings['embedding_revision'][:12]}`)",
+        f"- Indexed chunks: {settings['indexed_chunks']}",
+        f"- `TOP_K={top_k}`, `MIN_SCORE={settings['min_score']}`",
+        f"- Cases: {summary['supported_cases']} supported, {summary['unsupported_cases']} should abstain",
+        "- A retrieved chunk is relevant when its source is one of the case's `expected_sources`.",
+        "",
+        f"## Ranking Quality ({summary['supported_cases']} supported cases)",
+        "",
+        "| Metric | " + " | ".join(f"@{k}" for k in ks) + " |",
+        "|---|" + "---|" * len(ks),
+    ]
     for name in RANKING_METRICS:
-        click.echo(f"  {name:<11}" + "".join(f"{ranking[f'{name}@{k}']:>8.3f}" for k in ks))
-    click.echo(f"  {'mrr':<11}{ranking['mrr']:>8.3f}")
-
-    top_k = report["settings"]["top_k"]
-    click.echo(f"\nPer case (terms@{top_k})")
-    click.echo(f"  {'case':<28}{'top-1':>7}  {'top-1 source':<18}{'expected':<18}{'mrr':>5}  {'terms':>5}  decision")
+        lines.append(f"| {name} | " + " | ".join(_fmt(ranking[f"{name}@{k}"]) for k in ks) + " |")
+    lines += [
+        f"| mrr | {_fmt(ranking['mrr'])} |" + " |" * (len(ks) - 1),
+        "",
+        "- **hit@k**: a relevant chunk is in the top k.",
+        "- **recall@k**: share of the expected sources found in the top k.",
+        "- **precision@k**: share of the top k chunks that are relevant (capped by the 2–3 chunks each source has).",
+        "- **terms@k**: share of the case's `required_terms` found in the top k chunk texts.",
+        "- **mrr**: 1 / rank of the first relevant chunk.",
+        "",
+        "## Similarity Scores (cosine)",
+        "",
+        "| Group | min | mean | max |",
+        "|---|---|---|---|",
+    ]
+    labels = {
+        "supported_top1": "Top-1, supported questions",
+        "unsupported_top1": "Top-1, questions that should abstain",
+        f"relevant_chunks_top{top_k}": f"Relevant chunks in top {top_k}",
+        f"irrelevant_chunks_top{top_k}": f"Irrelevant chunks in top {top_k}",
+    }
+    for key, label in labels.items():
+        stats = similarity.get(key) or {}
+        lines.append(f"| {label} | {_fmt(stats.get('min'))} | {_fmt(stats.get('mean'))} | {_fmt(stats.get('max'))} |")
+    lines += [
+        "",
+        "## Per Case",
+        "",
+        f"| Case | Expected | Top-1 source | Scores (top {top_k}) | mrr | terms@{top_k} | Decision |",
+        "|---|---|---|---|---|---|---|",
+    ]
     for r in report["cases"]:
-        expected = ",".join(r["expected_sources"]) or "(abstain)"
         m = r.get("metrics")
-        mrr = f"{m['mrr']:.2f}" if m else "-"
-        terms = f"{m[f'terms@{top_k}']:.2f}" if m and f"terms@{top_k}" in m else "-"
-        ok = "" if r["decision_correct"] else "  WRONG"
-        click.echo(
-            f"  {r['id']:<28}{r['top1_score']:>7.3f}  {r['top1_source']:<18}{expected:<18}{mrr:>5}  {terms:>5}  {r['decision']}{ok}"
+        decision = r["decision"] + ("" if r["decision_correct"] else " ❌")
+        lines.append(
+            f"| {r['id']} | {', '.join(r['expected_sources']) or '(abstain)'} | {r['top1_source']} | "
+            f"{' / '.join(f'{x:.3f}' for x in r['scores'][:top_k])} | {_fmt(m['mrr']) if m else '-'} | "
+            f"{_fmt(m.get(f'terms@{top_k}')) if m else '-'} | {decision} |"
         )
+    lines += [
+        "",
+        f"## Threshold (`MIN_SCORE={abstention['min_score']}`)",
+        "",
+        "The system answers when the top-1 score is at least the threshold.",
+        "",
+        f"- Decision accuracy: **{abstention['decision_correct']}/{abstention['total_cases']}**",
+        f"- False abstain (supported, but abstains): {', '.join(abstention['false_abstain']) or 'none'}",
+        f"- False answer (should abstain, but answers): {', '.join(abstention['false_answer']) or 'none'}",
+        f"- Lowest supported top-1: {_fmt(abstention['lowest_supported_top1'])}; "
+        f"highest should-abstain top-1: {_fmt(abstention['highest_unsupported_top1'])}",
+        "",
+        "| Threshold | Correct | False abstain | False answer |",
+        "|---|---|---|---|",
+    ]
+    for threshold, row in abstention["threshold_sweep"].items():
+        mark = " ← MIN_SCORE" if float(threshold) == abstention["min_score"] else ""
+        lines.append(f"| {threshold}{mark} | {row['correct']} | {row['false_abstain']} | {row['false_answer']} |")
 
-    click.echo(f"\nAbstention at MIN_SCORE={abstention['min_score']}")
-    click.echo(f"  decision accuracy:  {abstention['decision_correct']}/{abstention['total_cases']}")
-    click.echo(f"  false abstain:      {', '.join(abstention['false_abstain']) or '-'}")
-    click.echo(f"  false answer:       {', '.join(abstention['false_answer']) or '-'}")
-    click.echo(f"  lowest supported top-1:    {abstention['lowest_supported_top1']:.3f}")
-    click.echo(f"  highest unsupported top-1: {abstention['highest_unsupported_top1']:.3f}")
-    click.echo(
-        f"  best thresholds: {', '.join(abstention['best_thresholds'])} "
-        f"({abstention['best_decision_correct']}/{abstention['total_cases']} correct)"
+    best = abstention["best_thresholds"]
+    gap = abstention["separating_gap"]
+    lines += ["", "### Threshold Decision", ""]
+    lines.append(
+        f"- Best accuracy: {abstention['best_decision_correct']}/{abstention['total_cases']}, "
+        f"reached by thresholds {best[0]}–{best[-1]}. "
+        f"`MIN_SCORE={abstention['min_score']}` is {'one of them' if f'{abstention['min_score']:.2f}' in best else 'NOT one of them'}."
     )
+    if gap:
+        lines.append(
+            f"- Questions that should abstain and score below every supported question top out at {_fmt(gap['from'])}; "
+            f"the weakest supported question scores {_fmt(gap['to'])}. Any threshold in between separates them; "
+            f"the midpoint {_fmt(gap['midpoint'])} keeps the widest margin on both sides. "
+            f"`MIN_SCORE` is {'inside' if gap['min_score_inside'] else 'outside'} this gap."
+        )
+    if abstention["false_answer"]:
+        lines.append(
+            f"- {', '.join(abstention['false_answer'])} score as high as supported questions, so no threshold "
+            "can make them abstain. They must be caught at generation (the evidence does not contain the answer)."
+        )
+    return "\n".join(lines) + "\n"
+
+
+def save_report(report: dict, reports_dir: Path = REPORTS_DIR) -> tuple[Path, Path]:
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    markdown = reports_dir / "retrieval_evaluation.md"
+    metrics = reports_dir / "retrieval_metrics.json"
+    markdown.write_text(markdown_report(report), encoding="utf-8")
+    metrics.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return markdown, metrics
 
 
 @click.command()
 @click.option("--json", "as_json", is_flag=True, help="Print the full report as JSON.")
+@click.option("--save", is_flag=True, help="Write reports/retrieval_evaluation.md and reports/retrieval_metrics.json.")
 @click.option("--top-k", type=int, default=None, help="Override TOP_K.")
-def main(as_json: bool, top_k: int | None) -> None:
+def main(as_json: bool, save: bool, top_k: int | None) -> None:
     """Evaluate retrieval on the evaluation cases, using the pipeline's index."""
     settings = load_retrieval_settings()
     if top_k:
@@ -182,10 +313,10 @@ def main(as_json: bool, top_k: int | None) -> None:
         report = evaluate(retriever)
     finally:
         retriever.close()
-    if as_json:
-        click.echo(json.dumps(report, indent=2))
-    else:
-        print_report(report)
+    click.echo(json.dumps(report, indent=2) if as_json else markdown_report(report))
+    if save:
+        for path in save_report(report):
+            click.echo(f"Saved {path.relative_to(PROJECT_ROOT)}", err=True)
 
 
 if __name__ == "__main__":
