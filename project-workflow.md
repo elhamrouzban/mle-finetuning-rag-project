@@ -151,3 +151,21 @@ Branch: `retrieval-evaluation`
 Run: `uv run python -m src.retrieval "question"`
 
 **Libraries:** qdrant-client, sentence-transformers
+
+## Step 13 – Retrieval Evaluation (`src/retrieval_eval.py`)
+
+Branch: `retrieval-evaluation`
+
+- **Relevance:** a retrieved chunk is relevant when its source is in the case's `expected_sources`.
+- **Metrics (supported cases, k = 1, 3, 5):** hit@k, recall@k, precision@k, MRR, and terms@k (share of `required_terms` found in the retrieved text).
+- **Abstention (all cases):** decision accuracy at `MIN_SCORE`, false abstain and false answer lists, and a threshold sweep from 0.00 to 0.70.
+- **Results:**
+  - hit@1, recall@3, MRR, and terms@3 are all 1.00. precision@3 is 0.67 and precision@5 is 0.50, because each source has only 2–3 chunks.
+  - Decision accuracy is 12/14. The false answers are bank chargeback and shipping compensation, which are in-domain but unsupported. The best any threshold reaches is 12/14 (0.25–0.60), so `MIN_SCORE=0.30` stays.
+- **Pipeline:** the `check` stage now runs this evaluation, saves `report.json`, and warns if hit@1, recall@3, MRR, terms@3, or decision accuracy drops.
+- **Changes:** `run_cases` and `--cases` were removed from `retrieval.py`, which now only searches.
+- **Tests (`tests/test_retrieval_eval.py`):** 6 tests covering the metrics computed by hand, decision accuracy, and the report on the real data. Total: 70 tests passing.
+
+Run: `uv run python -m src.retrieval_eval` (add `--json` for the full report).
+
+**Libraries:** Python standard library, qdrant-client, sentence-transformers
