@@ -40,7 +40,8 @@ def test_index_is_usable_by_retrieval(config):
     assert retriever.search("What is the usual standard shipping time?").source_ids[0] == "shipping"
     retriever.close()
     report = json.loads((config.stage_dir("check") / "report.json").read_text())
-    assert report["expected_source_found"] == report["supported_cases"]
+    assert report["summary"]["ranking"]["hit@3"] == 1.0
+    assert read_manifest(config, "check")["summary"]["mrr"] == 1.0
 
 
 def test_knowledge_base_change_runs_everything(config):

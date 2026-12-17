@@ -36,7 +36,7 @@ from pathlib import Path
 import click
 import numpy as np
 
-from src import embeddings, indexing, ingestion, retrieval, validate_data
+from src import embeddings, indexing, ingestion, retrieval, retrieval_eval, validate_data
 from src.config import (
     ARTIFACTS_DIR,
     DATA_DIR,
@@ -319,12 +319,15 @@ def _index_outputs(config: PipelineConfig) -> list[Path]:
 # check ---------------------------------------------------------------------
 
 
+CHECK_METRICS = ("hit@1", "recall@3", "mrr", "terms@3")  # shown in the summary, watched for regressions
+
+
 def _check_inputs(ctx: _Context) -> dict:
     return {
         "index": ctx.output_hash("index"),
         "cases": hash_files([ctx.config.cases_path], ctx.config.data_dir),
         "settings": ctx.config.retrieval.as_dict(),
-        "code": hash_code(retrieval),
+        "code": hash_code(retrieval, retrieval_eval),
     }
 
 
@@ -332,23 +335,30 @@ def _check_run(ctx: _Context) -> tuple[str, dict]:
     previous = read_manifest(ctx.config, "check")
     retriever = retrieval.PolicyRetriever.open(ctx.config.retrieval, ctx.config.index, ctx.embedder)
     try:
-        report = retrieval.run_cases(retriever, ctx.config.cases_path)
+        report = retrieval_eval.evaluate(retriever, ctx.config.cases_path)
     finally:
         retriever.close()
     path = ctx.config.stage_dir("check") / "report.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
+    ranking, abstention = report["summary"]["ranking"], report["summary"]["abstention"]
     summary = {
-        "expected_source_found": f"{report['expected_source_found']}/{report['supported_cases']}",
-        "decision_correct": f"{report['decision_correct']}/{report['total_cases']}",
-        "lowest_supported_top1": report["lowest_supported_top1"],
-        "highest_unsupported_top1": report["highest_unsupported_top1"],
+        **{name: ranking[name] for name in CHECK_METRICS if name in ranking},
+        "decision_correct": f"{abstention['decision_correct']}/{abstention['total_cases']}",
+        "lowest_supported_top1": abstention["lowest_supported_top1"],
+        "highest_unsupported_top1": abstention["highest_unsupported_top1"],
     }
     if previous:
-        for key in ("expected_source_found", "decision_correct"):
-            before, now = previous["summary"].get(key), summary[key]
-            if before and int(now.split("/")[0]) < int(before.split("/")[0]):
+        before_summary = previous["summary"]
+        for key in (*CHECK_METRICS, "decision_correct"):
+            before, now = before_summary.get(key), summary.get(key)
+            if before is None or now is None:
+                continue
+            worse = (
+                int(now.split("/")[0]) < int(before.split("/")[0]) if isinstance(now, str) else now < before
+            )
+            if worse:
                 logger.warning("Retrieval got worse: %s %s -> %s", key, before, now)
                 summary.setdefault("regressions", []).append(f"{key}: {before} -> {now}")
     return hash_json(report), summary
