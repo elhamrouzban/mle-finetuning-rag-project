@@ -21,14 +21,21 @@ from __future__ import annotations
 import json
 import uuid
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import click
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
-from src.config import DATA_DIR, RetrievalSettings, load_chunking_settings, load_retrieval_settings
-from src.ingestion import Chunk, embedding_text, ingest, load_embedding_model
+from src.config import (
+    DATA_DIR,
+    IndexSettings,
+    RetrievalSettings,
+    load_chunking_settings,
+    load_retrieval_settings,
+)
+from src.embeddings import Embedder
+from src.ingestion import Chunk, ingest
 
 POINT_ID_NAMESPACE = uuid.UUID("6f1c2c0e-8d7a-4f1e-9a51-3f0b6c1d2e7a")
 
@@ -63,31 +70,37 @@ class RetrievalResult:
 
 
 class PolicyRetriever:
-    def __init__(self, settings: RetrievalSettings | None = None, client: QdrantClient | None = None) -> None:
+    def __init__(
+        self,
+        settings: RetrievalSettings | None = None,
+        index_settings: IndexSettings | None = None,
+        embedder: Embedder | None = None,
+        client: QdrantClient | None = None,
+    ) -> None:
         self.settings = settings or load_retrieval_settings()
-        self.model = load_embedding_model(self.settings.embedding_model, self.settings.embedding_revision)
+        self.index_settings = index_settings or IndexSettings()
+        self.embedder = embedder or Embedder()
         self.client = client or (
-            QdrantClient(path=self.settings.storage_path) if self.settings.storage_path else QdrantClient(":memory:")
+            QdrantClient(path=self.index_settings.storage_path)
+            if self.index_settings.storage_path
+            else QdrantClient(":memory:")
         )
 
     @classmethod
     def from_knowledge_base(cls, settings: RetrievalSettings | None = None) -> PolicyRetriever:
         """Validate, chunk, embed, and index the current knowledge base."""
         retriever = cls(settings)
-        retriever.build(ingest(load_chunking_settings()))
+        retriever.build(ingest(load_chunking_settings(), retriever.embedder))
         return retriever
-
-    def embed(self, texts: list[str]):
-        return self.model.encode(texts, normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False)
 
     def build(self, chunks: list[Chunk]) -> int:
         """(Re)create the collection and index every chunk with its metadata."""
         if not chunks:
             raise ValueError("No chunks to index")
-        name = self.settings.collection
+        name = self.index_settings.collection
         if self.client.collection_exists(name):
             self.client.delete_collection(name)
-        vectors = self.embed([embedding_text(c.title, c.text) for c in chunks])
+        vectors = self.embedder.embed_documents([(c.title, c.text) for c in chunks])
         self.client.create_collection(name, vectors_config=VectorParams(size=vectors.shape[1], distance=Distance.COSINE))
         self.client.upsert(
             name,
@@ -102,9 +115,9 @@ class PolicyRetriever:
     def search(self, question: str, top_k: int | None = None) -> RetrievalResult:
         if not question.strip():
             raise ValueError("Question is empty")
-        vector = self.embed([question])[0].tolist()
+        vector = self.embedder.embed_query(question).tolist()
         points = self.client.query_points(
-            self.settings.collection, query=vector, limit=top_k or self.settings.top_k, with_payload=True
+            self.index_settings.collection, query=vector, limit=top_k or self.settings.top_k, with_payload=True
         ).points
         candidates = [
             RetrievedChunk(chunk=Chunk(**point.payload), score=float(point.score), rank=rank)
@@ -181,10 +194,10 @@ def main(question: str | None, cases: bool, top_k: int | None) -> None:
     """Build the index and retrieve evidence for a question."""
     settings = load_retrieval_settings()
     if top_k:
-        settings = RetrievalSettings(**{**settings.__dict__, "top_k": top_k})
+        settings = replace(settings, top_k=top_k)
     retriever = PolicyRetriever.from_knowledge_base(settings)
     click.echo(
-        f"Indexed {retriever.client.count(settings.collection).count} chunks "
+        f"Indexed {retriever.client.count(retriever.index_settings.collection).count} chunks "
         f"(top_k={settings.top_k}, min_score={settings.min_score})\n"
     )
     if cases:

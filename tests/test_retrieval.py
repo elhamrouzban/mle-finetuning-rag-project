@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from src.config import DATA_DIR, RetrievalSettings
+from src.config import DATA_DIR, IndexSettings, RetrievalSettings
 from src.ingestion import Chunk, ingest
 from src.retrieval import PolicyRetriever, RetrievedChunk, merge_split_parts, point_id
 
@@ -26,14 +26,14 @@ def retriever(chunks) -> PolicyRetriever:
 
 
 def test_every_chunk_is_indexed_with_its_vector(retriever, chunks):
-    collection = retriever.client.get_collection(retriever.settings.collection)
-    assert retriever.client.count(retriever.settings.collection, exact=True).count == len(chunks)
-    assert collection.config.params.vectors.size == retriever.model.get_embedding_dimension()
+    collection = retriever.client.get_collection(retriever.index_settings.collection)
+    assert retriever.client.count(retriever.index_settings.collection, exact=True).count == len(chunks)
+    assert collection.config.params.vectors.size == retriever.embedder.dimension
 
 
 def test_metadata_survives_vector_storage(retriever, chunks):
     points = retriever.client.retrieve(
-        retriever.settings.collection, ids=[point_id(c.chunk_id) for c in chunks], with_payload=True
+        retriever.index_settings.collection, ids=[point_id(c.chunk_id) for c in chunks], with_payload=True
     )
     stored = {p.payload["chunk_id"]: Chunk(**p.payload) for p in points}
     assert stored == {c.chunk_id: c for c in chunks}
@@ -48,8 +48,7 @@ def test_rebuild_replaces_instead_of_duplicating(chunks):
 
 
 def test_on_disk_storage(tmp_path, chunks):
-    settings = RetrievalSettings(storage_path=str(tmp_path / "qdrant"))
-    retriever = PolicyRetriever(settings)
+    retriever = PolicyRetriever(RetrievalSettings(), IndexSettings(storage_path=str(tmp_path / "qdrant")))
     assert retriever.build(chunks) == len(chunks)
     retriever.client.close()
     assert (tmp_path / "qdrant").exists()
@@ -79,7 +78,7 @@ def test_off_topic_questions_abstain(retriever, case_id):
 
 
 def test_threshold_controls_the_decision(retriever):
-    strict = PolicyRetriever(replace(retriever.settings, min_score=0.99), client=retriever.client)
+    strict = PolicyRetriever(replace(retriever.settings, min_score=0.99), embedder=retriever.embedder, client=retriever.client)
     result = strict.search("How long does standard shipping take?")
     assert result.candidates and not result.supported
 

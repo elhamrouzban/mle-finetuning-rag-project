@@ -29,14 +29,13 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
-from typing import Protocol
 
 import click
 from pydantic import BaseModel, ConfigDict
 
 from src.config import DATA_DIR, KNOWLEDGE_BASE_DIR, PROJECT_ROOT, ChunkingSettings, load_chunking_settings
+from src.embeddings import Embedder, TokenCounter, document_text
 from src.validate_data import validate_all
 
 logger = logging.getLogger(__name__)
@@ -137,7 +136,7 @@ def load_documents(
 
 class Chunk(BaseModel):
     """One retrievable unit. All fields are stored as vector-store payload;
-    only embedding_text() (title + text) is embedded."""
+    only document_text() (title + text) is embedded."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -158,47 +157,11 @@ class Chunk(BaseModel):
     overlap_from_chunk_id: str | None
     prev_chunk_id: str | None  # previous part of the same paragraph
     next_chunk_id: str | None  # next part of the same paragraph
-    token_count: int  # tokens of embedding_text(), including special tokens
+    token_count: int  # tokens of document_text(), including special tokens
 
     @property
     def new_text(self) -> str:
         return self.text[self.overlap_chars :]
-
-
-def embedding_text(title: str, text: str) -> str:
-    """The exact string given to the embedding model for a chunk or query."""
-    return f"{title}: {text}"
-
-
-class TokenCounter(Protocol):
-    max_length: int
-
-    def count(self, text: str) -> int:
-        """Number of tokens the model sees for text, special tokens included."""
-
-
-class HuggingFaceTokenCounter:
-    """Counts tokens with the embedding model's tokenizer."""
-
-    def __init__(self, tokenizer, max_length: int) -> None:
-        self.tokenizer = tokenizer
-        self.max_length = max_length
-
-    def count(self, text: str) -> int:
-        return len(self.tokenizer(text, add_special_tokens=True, truncation=False, verbose=False)["input_ids"])
-
-
-@lru_cache(maxsize=2)
-def load_embedding_model(name: str, revision: str):
-    """Load the embedding model once per process (shared by chunking and retrieval)."""
-    from sentence_transformers import SentenceTransformer
-
-    return SentenceTransformer(name, revision=revision, device="cpu")
-
-
-def load_token_counter(settings: ChunkingSettings) -> HuggingFaceTokenCounter:
-    model = load_embedding_model(settings.embedding_model, settings.embedding_revision)
-    return HuggingFaceTokenCounter(model.tokenizer, model.max_seq_length)
 
 
 @dataclass(frozen=True)
@@ -232,7 +195,7 @@ class _ParagraphSplitter:
         self.special_tokens = counter.count("")
 
     def chunk_tokens(self, start: int, end: int) -> int:
-        return self.counter.count(embedding_text(self.title, self.text[start:end]))
+        return self.counter.count(document_text(self.title, self.text[start:end]))
 
     def raw_tokens(self, start: int, end: int) -> int:
         return self.counter.count(self.text[start:end]) - self.special_tokens
@@ -337,7 +300,7 @@ def chunk_document(document: Document, counter: TokenCounter, settings: Chunking
                     overlap_from_chunk_id=ids[n - 1] if has_overlap else None,
                     prev_chunk_id=ids[n - 1] if n > 0 else None,
                     next_chunk_id=ids[n + 1] if n + 1 < len(parts) else None,
-                    token_count=counter.count(embedding_text(document.title, text)),
+                    token_count=counter.count(document_text(document.title, text)),
                 )
             )
     return chunks
@@ -358,10 +321,12 @@ def build_chunks(
     return chunks
 
 
-def ingest(settings: ChunkingSettings | None = None) -> list[Chunk]:
-    """Validate, load, and chunk the knowledge base with the configured model."""
+def ingest(settings: ChunkingSettings | None = None, embedder: Embedder | None = None) -> list[Chunk]:
+    """Validate, load, and chunk the knowledge base, counting tokens with the
+    embedding model's tokenizer."""
     settings = settings or load_chunking_settings()
-    return build_chunks(load_documents(), load_token_counter(settings), settings)
+    embedder = embedder or Embedder()
+    return build_chunks(load_documents(), embedder.token_counter(), settings)
 
 
 @click.command()
