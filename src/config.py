@@ -72,3 +72,53 @@ def load_chunking_settings() -> ChunkingSettings:
             else tuple(s.strip() for s in excluded.split(",") if s.strip())
         ),
     )
+
+
+# ---------------------------------------------------------------------------
+# Retrieval
+# ---------------------------------------------------------------------------
+
+DEFAULT_TOP_K = 3
+# Minimum cosine similarity for a chunk to count as evidence; below it the
+# system abstains. See the threshold analysis in `python -m src.retrieval --cases`.
+DEFAULT_MIN_SCORE = 0.30
+DEFAULT_COLLECTION = "northstar-policies"
+
+
+@dataclass(frozen=True)
+class RetrievalSettings:
+    embedding_model: str = DEFAULT_EMBEDDING_MODEL
+    embedding_revision: str = DEFAULT_EMBEDDING_REVISION
+    top_k: int = DEFAULT_TOP_K
+    min_score: float = DEFAULT_MIN_SCORE
+    collection: str = DEFAULT_COLLECTION
+    storage_path: str | None = None  # None = in-memory Qdrant
+
+    def __post_init__(self) -> None:
+        if self.top_k < 1:
+            raise ValueError("TOP_K must be at least 1")
+        if not -1.0 <= self.min_score <= 1.0:
+            raise ValueError("MIN_SCORE must be a cosine similarity between -1 and 1")
+
+
+def _env_float(name: str, default: float) -> float:
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+    try:
+        return float(value)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number, got {value!r}") from exc
+
+
+def load_retrieval_settings() -> RetrievalSettings:
+    load_dotenv(PROJECT_ROOT / ".env")
+    chunking = load_chunking_settings()
+    storage = os.getenv("VECTOR_STORAGE_PATH", "").strip()
+    return RetrievalSettings(
+        embedding_model=chunking.embedding_model,
+        embedding_revision=chunking.embedding_revision,
+        top_k=_env_int("TOP_K", DEFAULT_TOP_K),
+        min_score=_env_float("MIN_SCORE", DEFAULT_MIN_SCORE),
+        storage_path=str(PROJECT_ROOT / storage) if storage and not Path(storage).is_absolute() else storage or None,
+    )
