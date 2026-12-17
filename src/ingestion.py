@@ -29,6 +29,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
 
@@ -187,10 +188,16 @@ class HuggingFaceTokenCounter:
         return len(self.tokenizer(text, add_special_tokens=True, truncation=False, verbose=False)["input_ids"])
 
 
-def load_token_counter(settings: ChunkingSettings) -> HuggingFaceTokenCounter:
+@lru_cache(maxsize=2)
+def load_embedding_model(name: str, revision: str):
+    """Load the embedding model once per process (shared by chunking and retrieval)."""
     from sentence_transformers import SentenceTransformer
 
-    model = SentenceTransformer(settings.embedding_model, revision=settings.embedding_revision, device="cpu")
+    return SentenceTransformer(name, revision=revision, device="cpu")
+
+
+def load_token_counter(settings: ChunkingSettings) -> HuggingFaceTokenCounter:
+    model = load_embedding_model(settings.embedding_model, settings.embedding_revision)
     return HuggingFaceTokenCounter(model.tokenizer, model.max_seq_length)
 
 
