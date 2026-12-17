@@ -119,3 +119,31 @@ Branch: `embedding-indexing`
 Run: `uv run python -m src.retrieval "question"` or `--cases`.
 
 **Libraries:** sentence-transformers, qdrant-client
+
+## Step 11 – Data Pipeline (`src/pipeline.py`)
+
+Branch: `pipeline`
+
+- **One file per stage:**
+  - `validate_data.py` → validation
+  - `ingestion.py` → load and chunk
+  - `embeddings.py` → embedding strategy: model, revision, text format, normalization
+  - `indexing.py` → Qdrant index on disk
+  - `retrieval.py` → search only: opens the existing index and refuses one built with other embedding settings
+- **Stages:** `validate → load → chunk → embed → index → check`. Each stage saves its output and a `manifest.json` under `artifacts/pipeline/<stage>/`. The index is stored in `storage/qdrant`.
+- **Change detection:** the manifest stores hashes of the stage's inputs, settings, and code. A stage runs only if one of them changed, and later stages run only if its output changed.
+
+| What changed | Stages that run |
+|---|---|
+| Knowledge base | all |
+| Training data only | validate |
+| Evaluation cases only | validate, check |
+| Chunking settings or code | chunk → embed → index → check (stops early if the chunks are identical) |
+| Embedding model | chunk (tokenizer) → embed → index → check |
+| Retrieval settings | check |
+
+- **`check` stage:** runs every evaluation case against the new index, saves `report.json`, and warns if results got worse than the previous run.
+- **Commands:** `uv run python -m src.pipeline` (add `--status`, `--from <stage>`, or `--force`). CI also runs the pipeline.
+- **Tests (`tests/test_pipeline.py`):** 12 tests, one for each change scenario above, plus forced runs, missing output, status mode, and invalid data. Total: 65 tests passing.
+
+**Libraries:** Python standard library (`hashlib`, `json`), numpy, qdrant-client, sentence-transformers
