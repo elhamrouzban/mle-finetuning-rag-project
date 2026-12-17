@@ -1,0 +1,753 @@
+{
+  "settings": {
+    "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+    "embedding_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+    "indexed_chunks": 13,
+    "top_k": 3,
+    "min_score": 0.3,
+    "k_values": [
+      1,
+      3,
+      5
+    ]
+  },
+  "summary": {
+    "supported_cases": 10,
+    "unsupported_cases": 4,
+    "ranking": {
+      "hit@1": 1.0,
+      "hit@3": 1.0,
+      "hit@5": 1.0,
+      "recall@1": 1.0,
+      "recall@3": 1.0,
+      "recall@5": 1.0,
+      "precision@1": 1.0,
+      "precision@3": 0.6667,
+      "precision@5": 0.5,
+      "terms@1": 1.0,
+      "terms@3": 1.0,
+      "terms@5": 1.0,
+      "mrr": 1.0
+    },
+    "similarity": {
+      "supported_top1": {
+        "min": 0.516,
+        "mean": 0.7001,
+        "max": 0.8908
+      },
+      "unsupported_top1": {
+        "min": 0.1312,
+        "mean": 0.3844,
+        "max": 0.6526
+      },
+      "relevant_chunks_top3": {
+        "min": 0.2978,
+        "mean": 0.5645,
+        "max": 0.8908
+      },
+      "irrelevant_chunks_top3": {
+        "min": 0.2346,
+        "mean": 0.3436,
+        "max": 0.5702
+      }
+    },
+    "abstention": {
+      "min_score": 0.3,
+      "decision_correct": 12,
+      "total_cases": 14,
+      "false_abstain": [],
+      "false_answer": [
+        "eval-bank-chargeback",
+        "eval-shipping-compensation"
+      ],
+      "lowest_supported_top1": 0.516,
+      "highest_unsupported_top1": 0.6526,
+      "threshold_sweep": {
+        "0.00": {
+          "correct": 10,
+          "false_abstain": 0,
+          "false_answer": 4
+        },
+        "0.05": {
+          "correct": 10,
+          "false_abstain": 0,
+          "false_answer": 4
+        },
+        "0.10": {
+          "correct": 10,
+          "false_abstain": 0,
+          "false_answer": 4
+        },
+        "0.15": {
+          "correct": 11,
+          "false_abstain": 0,
+          "false_answer": 3
+        },
+        "0.20": {
+          "correct": 11,
+          "false_abstain": 0,
+          "false_answer": 3
+        },
+        "0.25": {
+          "correct": 12,
+          "false_abstain": 0,
+          "false_answer": 2
+        },
+        "0.30": {
+          "correct": 12,
+          "false_abstain": 0,
+          "false_answer": 2
+        },
+        "0.35": {
+          "correct": 12,
+          "false_abstain": 0,
+          "false_answer": 2
+        },
+        "0.40": {
+          "correct": 12,
+          "false_abstain": 0,
+          "false_answer": 2
+        },
+        "0.45": {
+          "correct": 12,
+          "false_abstain": 0,
+          "false_answer": 2
+        },
+        "0.50": {
+          "correct": 12,
+          "false_abstain": 0,
+          "false_answer": 2
+        },
+        "0.55": {
+          "correct": 12,
+          "false_abstain": 1,
+          "false_answer": 1
+        },
+        "0.60": {
+          "correct": 12,
+          "false_abstain": 1,
+          "false_answer": 1
+        },
+        "0.65": {
+          "correct": 9,
+          "false_abstain": 4,
+          "false_answer": 1
+        },
+        "0.70": {
+          "correct": 9,
+          "false_abstain": 5,
+          "false_answer": 0
+        }
+      },
+      "best_thresholds": [
+        "0.25",
+        "0.30",
+        "0.35",
+        "0.40",
+        "0.45",
+        "0.50",
+        "0.55",
+        "0.60"
+      ],
+      "best_decision_correct": 12,
+      "separating_gap": {
+        "from": 0.2093,
+        "to": 0.516,
+        "midpoint": 0.3627,
+        "min_score_inside": true
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "eval-refund-ticket",
+      "should_abstain": false,
+      "expected_sources": [
+        "refunds"
+      ],
+      "ranked_chunks": [
+        "refunds#p2.1",
+        "refunds#p1.1",
+        "refunds#p3.1",
+        "subscriptions#p2.1",
+        "subscriptions#p3.1"
+      ],
+      "top1_source": "refunds",
+      "top1_score": 0.7477,
+      "scores": [
+        0.7477,
+        0.4727,
+        0.4114,
+        0.3772,
+        0.2992
+      ],
+      "relevant": [
+        true,
+        true,
+        true,
+        false,
+        false
+      ],
+      "decision": "answer",
+      "decision_correct": true,
+      "metrics": {
+        "hit@1": 1.0,
+        "recall@1": 1.0,
+        "precision@1": 1.0,
+        "terms@1": 1.0,
+        "hit@3": 1.0,
+        "recall@3": 1.0,
+        "precision@3": 1.0,
+        "terms@3": 1.0,
+        "hit@5": 1.0,
+        "recall@5": 1.0,
+        "precision@5": 0.6,
+        "terms@5": 1.0,
+        "mrr": 1.0
+      }
+    },
+    {
+      "id": "eval-duplicate-payment",
+      "should_abstain": false,
+      "expected_sources": [
+        "refunds"
+      ],
+      "ranked_chunks": [
+        "refunds#p3.1",
+        "refunds#p1.1",
+        "refunds#p2.1",
+        "incidents#p2.1",
+        "account-security#p1.1"
+      ],
+      "top1_source": "refunds",
+      "top1_score": 0.516,
+      "scores": [
+        0.516,
+        0.3767,
+        0.3328,
+        0.3163,
+        0.2325
+      ],
+      "relevant": [
+        true,
+        true,
+        true,
+        false,
+        false
+      ],
+      "decision": "answer",
+      "decision_correct": true,
+      "metrics": {
+        "hit@1": 1.0,
+        "recall@1": 1.0,
+        "precision@1": 1.0,
+        "terms@1": 1.0,
+        "hit@3": 1.0,
+        "recall@3": 1.0,
+        "precision@3": 1.0,
+        "terms@3": 1.0,
+        "hit@5": 1.0,
+        "recall@5": 1.0,
+        "precision@5": 0.6,
+        "terms@5": 1.0,
+        "mrr": 1.0
+      }
+    },
+    {
+      "id": "eval-authenticator",
+      "should_abstain": false,
+      "expected_sources": [
+        "account-security"
+      ],
+      "ranked_chunks": [
+        "account-security#p2.1",
+        "account-security#p3.1",
+        "incidents#p2.1",
+        "account-security#p1.1",
+        "incidents#p1.1"
+      ],
+      "top1_source": "account-security",
+      "top1_score": 0.6013,
+      "scores": [
+        0.6013,
+        0.3834,
+        0.3644,
+        0.3258,
+        0.3002
+      ],
+      "relevant": [
+        true,
+        true,
+        false,
+        true,
+        false
+      ],
+      "decision": "answer",
+      "decision_correct": true,
+      "metrics": {
+        "hit@1": 1.0,
+        "recall@1": 1.0,
+        "precision@1": 1.0,
+        "terms@1": 1.0,
+        "hit@3": 1.0,
+        "recall@3": 1.0,
+        "precision@3": 0.6667,
+        "terms@3": 1.0,
+        "hit@5": 1.0,
+        "recall@5": 1.0,
+        "precision@5": 0.6,
+        "terms@5": 1.0,
+        "mrr": 1.0
+      }
+    },
+    {
+      "id": "eval-passport",
+      "should_abstain": false,
+      "expected_sources": [
+        "account-security"
+      ],
+      "ranked_chunks": [
+        "account-security#p2.1",
+        "incidents#p2.1",
+        "account-security#p3.1",
+        "account-security#p1.1",
+        "refunds#p2.1"
+      ],
+      "top1_source": "account-security",
+      "top1_score": 0.6128,
+      "scores": [
+        0.6128,
+        0.4069,
+        0.3756,
+        0.354,
+        0.1817
+      ],
+      "relevant": [
+        true,
+        false,
+        true,
+        true,
+        false
+      ],
+      "decision": "answer",
+      "decision_correct": true,
+      "metrics": {
+        "hit@1": 1.0,
+        "recall@1": 1.0,
+        "precision@1": 1.0,
+        "terms@1": 1.0,
+        "hit@3": 1.0,
+        "recall@3": 1.0,
+        "precision@3": 0.6667,
+        "terms@3": 1.0,
+        "hit@5": 1.0,
+        "recall@5": 1.0,
+        "precision@5": 0.6,
+        "terms@5": 1.0,
+        "mrr": 1.0
+      }
+    },
+    {
+      "id": "eval-packed-address",
+      "should_abstain": false,
+      "expected_sources": [
+        "shipping"
+      ],
+      "ranked_chunks": [
+        "shipping#p2.1",
+        "shipping#p1.1",
+        "incidents#p1.1",
+        "refunds#p2.1",
+        "refunds#p1.1"
+      ],
+      "top1_source": "shipping",
+      "top1_score": 0.8396,
+      "scores": [
+        0.8396,
+        0.2978,
+        0.2352,
+        0.1792,
+        0.1765
+      ],
+      "relevant": [
+        true,
+        true,
+        false,
+        false,
+        false
+      ],
+      "decision": "answer",
+      "decision_correct": true,
+      "metrics": {
+        "hit@1": 1.0,
+        "recall@1": 1.0,
+        "precision@1": 1.0,
+        "terms@1": 1.0,
+        "hit@3": 1.0,
+        "recall@3": 1.0,
+        "precision@3": 0.6667,
+        "terms@3": 1.0,
+        "hit@5": 1.0,
+        "recall@5": 1.0,
+        "precision@5": 0.4,
+        "terms@5": 1.0,
+        "mrr": 1.0
+      }
+    },
+    {
+      "id": "eval-standard-shipping",
+      "should_abstain": false,
+      "expected_sources": [
+        "shipping"
+      ],
+      "ranked_chunks": [
+        "shipping#p1.1",
+        "incidents#p1.1",
+        "refunds#p1.1",
+        "refunds#p2.1",
+        "shipping#p2.1"
+      ],
+      "top1_source": "shipping",
+      "top1_score": 0.6464,
+      "scores": [
+        0.6464,
+        0.257,
+        0.2346,
+        0.2108,
+        0.2075
+      ],
+      "relevant": [
+        true,
+        false,
+        false,
+        false,
+        true
+      ],
+      "decision": "answer",
+      "decision_correct": true,
+      "metrics": {
+        "hit@1": 1.0,
+        "recall@1": 1.0,
+        "precision@1": 1.0,
+        "terms@1": 1.0,
+        "hit@3": 1.0,
+        "recall@3": 1.0,
+        "precision@3": 0.3333,
+        "terms@3": 1.0,
+        "hit@5": 1.0,
+        "recall@5": 1.0,
+        "precision@5": 0.4,
+        "terms@5": 1.0,
+        "mrr": 1.0
+      }
+    },
+    {
+      "id": "eval-annual-refund",
+      "should_abstain": false,
+      "expected_sources": [
+        "subscriptions"
+      ],
+      "ranked_chunks": [
+        "subscriptions#p2.1",
+        "refunds#p1.1",
+        "subscriptions#p1.1",
+        "subscriptions#p3.1",
+        "refunds#p2.1"
+      ],
+      "top1_source": "subscriptions",
+      "top1_score": 0.7305,
+      "scores": [
+        0.7305,
+        0.5702,
+        0.4861,
+        0.4688,
+        0.4593
+      ],
+      "relevant": [
+        true,
+        false,
+        true,
+        true,
+        false
+      ],
+      "decision": "answer",
+      "decision_correct": true,
+      "metrics": {
+        "hit@1": 1.0,
+        "recall@1": 1.0,
+        "precision@1": 1.0,
+        "terms@1": 1.0,
+        "hit@3": 1.0,
+        "recall@3": 1.0,
+        "precision@3": 0.6667,
+        "terms@3": 1.0,
+        "hit@5": 1.0,
+        "recall@5": 1.0,
+        "precision@5": 0.6,
+        "terms@5": 1.0,
+        "mrr": 1.0
+      }
+    },
+    {
+      "id": "eval-pause",
+      "should_abstain": false,
+      "expected_sources": [
+        "subscriptions"
+      ],
+      "ranked_chunks": [
+        "subscriptions#p3.1",
+        "subscriptions#p1.1",
+        "subscriptions#p2.1",
+        "incidents#p1.1",
+        "refunds#p2.1"
+      ],
+      "top1_source": "subscriptions",
+      "top1_score": 0.8908,
+      "scores": [
+        0.8908,
+        0.6609,
+        0.4923,
+        0.353,
+        0.277
+      ],
+      "relevant": [
+        true,
+        true,
+        true,
+        false,
+        false
+      ],
+      "decision": "answer",
+      "decision_correct": true,
+      "metrics": {
+        "hit@1": 1.0,
+        "recall@1": 1.0,
+        "precision@1": 1.0,
+        "terms@1": 1.0,
+        "hit@3": 1.0,
+        "recall@3": 1.0,
+        "precision@3": 1.0,
+        "terms@3": 1.0,
+        "hit@5": 1.0,
+        "recall@5": 1.0,
+        "precision@5": 0.6,
+        "terms@5": 1.0,
+        "mrr": 1.0
+      }
+    },
+    {
+      "id": "eval-outage-updates",
+      "should_abstain": false,
+      "expected_sources": [
+        "incidents"
+      ],
+      "ranked_chunks": [
+        "incidents#p1.1",
+        "subscriptions#p3.1",
+        "subscriptions#p1.1",
+        "subscriptions#p2.1",
+        "shipping#p1.1"
+      ],
+      "top1_source": "incidents",
+      "top1_score": 0.7231,
+      "scores": [
+        0.7231,
+        0.3668,
+        0.3186,
+        0.2725,
+        0.2095
+      ],
+      "relevant": [
+        true,
+        false,
+        false,
+        false,
+        false
+      ],
+      "decision": "answer",
+      "decision_correct": true,
+      "metrics": {
+        "hit@1": 1.0,
+        "recall@1": 1.0,
+        "precision@1": 1.0,
+        "terms@1": 1.0,
+        "hit@3": 1.0,
+        "recall@3": 1.0,
+        "precision@3": 0.3333,
+        "terms@3": 1.0,
+        "hit@5": 1.0,
+        "recall@5": 1.0,
+        "precision@5": 0.2,
+        "terms@5": 1.0,
+        "mrr": 1.0
+      }
+    },
+    {
+      "id": "eval-log-secrets",
+      "should_abstain": false,
+      "expected_sources": [
+        "incidents"
+      ],
+      "ranked_chunks": [
+        "incidents#p2.1",
+        "account-security#p2.1",
+        "account-security#p3.1",
+        "account-security#p1.1",
+        "incidents#p1.1"
+      ],
+      "top1_source": "incidents",
+      "top1_score": 0.693,
+      "scores": [
+        0.693,
+        0.3505,
+        0.3322,
+        0.3168,
+        0.3006
+      ],
+      "relevant": [
+        true,
+        false,
+        false,
+        false,
+        true
+      ],
+      "decision": "answer",
+      "decision_correct": true,
+      "metrics": {
+        "hit@1": 1.0,
+        "recall@1": 1.0,
+        "precision@1": 1.0,
+        "terms@1": 1.0,
+        "hit@3": 1.0,
+        "recall@3": 1.0,
+        "precision@3": 0.3333,
+        "terms@3": 1.0,
+        "hit@5": 1.0,
+        "recall@5": 1.0,
+        "precision@5": 0.4,
+        "terms@5": 1.0,
+        "mrr": 1.0
+      }
+    },
+    {
+      "id": "eval-bank-chargeback",
+      "should_abstain": true,
+      "expected_sources": [],
+      "ranked_chunks": [
+        "refunds#p3.1",
+        "refunds#p1.1",
+        "refunds#p2.1",
+        "subscriptions#p2.1",
+        "shipping#p1.1"
+      ],
+      "top1_source": "refunds",
+      "top1_score": 0.6526,
+      "scores": [
+        0.6526,
+        0.6036,
+        0.4565,
+        0.3175,
+        0.2853
+      ],
+      "relevant": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "decision": "answer",
+      "decision_correct": false
+    },
+    {
+      "id": "eval-shipping-compensation",
+      "should_abstain": true,
+      "expected_sources": [],
+      "ranked_chunks": [
+        "shipping#p1.1",
+        "shipping#p2.1",
+        "refunds#p2.1",
+        "refunds#p1.1",
+        "incidents#p1.1"
+      ],
+      "top1_source": "shipping",
+      "top1_score": 0.5446,
+      "scores": [
+        0.5446,
+        0.3776,
+        0.3633,
+        0.3578,
+        0.3089
+      ],
+      "relevant": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "decision": "answer",
+      "decision_correct": false
+    },
+    {
+      "id": "eval-cafeteria",
+      "should_abstain": true,
+      "expected_sources": [],
+      "ranked_chunks": [
+        "subscriptions#p2.1",
+        "refunds#p2.1",
+        "subscriptions#p3.1",
+        "subscriptions#p1.1",
+        "incidents#p1.1"
+      ],
+      "top1_source": "subscriptions",
+      "top1_score": 0.1312,
+      "scores": [
+        0.1312,
+        0.125,
+        0.1059,
+        0.1038,
+        0.0831
+      ],
+      "relevant": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "decision": "abstain",
+      "decision_correct": true
+    },
+    {
+      "id": "eval-bicycle",
+      "should_abstain": true,
+      "expected_sources": [],
+      "ranked_chunks": [
+        "shipping#p2.1",
+        "refunds#p2.1",
+        "subscriptions#p1.1",
+        "subscriptions#p3.1",
+        "account-security#p1.1"
+      ],
+      "top1_source": "shipping",
+      "top1_score": 0.2093,
+      "scores": [
+        0.2093,
+        0.1492,
+        0.1264,
+        0.1216,
+        0.0916
+      ],
+      "relevant": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "decision": "abstain",
+      "decision_correct": true
+    }
+  ]
+}
